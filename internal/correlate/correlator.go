@@ -458,7 +458,6 @@ func checkConditionKey(conds models.ConditionMap, key, expected string) (ok bool
 		if !found {
 			continue
 		}
-		present = true
 		switch {
 		case strings.HasPrefix(op, "StringEquals"):
 			for _, v := range vals {
@@ -486,7 +485,6 @@ func checkIRSASubject(conds models.ConditionMap, subKey, expectedSub string) (ok
 		if !found {
 			continue
 		}
-		present = true
 		for _, v := range vals {
 			if strings.ContainsAny(v, "*?") {
 				isWildcard = true

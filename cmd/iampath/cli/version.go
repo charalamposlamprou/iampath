@@ -16,8 +16,9 @@ func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: "Print IAMPath version information",
-		Run: func(cmd *cobra.Command, _ []string) {
-			fmt.Fprintf(cmd.OutOrStdout(), "iampath version %s (commit %s)\n", Version, Commit)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "iampath version %s (commit %s)\n", Version, Commit)
+			return err
 		},
 	}
 }
