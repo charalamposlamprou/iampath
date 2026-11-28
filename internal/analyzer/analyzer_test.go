@@ -1,0 +1,354 @@
+package analyzer
+
+import (
+	"context"
+	"testing"
+
+	"github.com/iampath/iampath/internal/correlate"
+	"github.com/iampath/iampath/internal/graph"
+	"github.com/iampath/iampath/pkg/models"
+)
+
+func TestAnalyzeEndToEndScenarios(t *testing.T) {
+	t.Parallel()
+
+	oidcURL := "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+	oidcARN := "arn:aws:iam::123456789012:oidc-provider/" + oidcURL
+
+	env := &models.EnvironmentSnapshot{
+		SchemaVersion: models.SchemaVersion,
+		Source:        models.SourceFixture,
+		AWS: models.AWSSnapshot{
+			AccountID:     "123456789012",
+			Partition:     "aws",
+			OIDCProviders: []models.OIDCProvider{{ARN: oidcARN, URL: oidcURL}},
+			PodIdentityAssociations: []models.PodIdentityAssociation{{
+				AssociationID:  "a-podid-1",
+				ClusterName:    "eks-prod",
+				Namespace:      "data",
+				ServiceAccount: "analytics-sa",
+				RoleARN:        "arn:aws:iam::123456789012:role/analytics-s3-role",
+			}},
+			IAMRoles: []models.IAMRole{
+				{
+					ARN:  "arn:aws:iam::123456789012:role/payments-role",
+					Name: "payments-role",
+					AssumeRolePolicy: models.PolicyDocument{
+						Statements: models.StatementList{{
+							Effect:     "Allow",
+							Principals: models.PrincipalMap{"Federated": {oidcARN}},
+							Actions:    models.StringOrSlice{"sts:AssumeRoleWithWebIdentity"},
+							Conditions: models.ConditionMap{
+								"StringEquals": {
+									oidcURL + ":aud": {"sts.amazonaws.com"},
+									oidcURL + ":sub": {"system:serviceaccount:prod:payments-sa"},
+								},
+							},
+						}},
+					},
+					InlinePolicies: []models.IAMPolicy{{
+						Name:     "read-db-secret",
+						IsInline: true,
+						Document: models.PolicyDocument{
+							Statements: models.StatementList{{
+								Effect:    "Allow",
+								Actions:   models.StringOrSlice{"secretsmanager:GetSecretValue"},
+								Resources: models.StringOrSlice{"arn:aws:secretsmanager:us-east-1:123456789012:secret:prod-db-*"},
+							}},
+						},
+					}},
+				},
+				{
+					ARN:  "arn:aws:iam::123456789012:role/analytics-s3-role",
+					Name: "analytics-s3-role",
+					AssumeRolePolicy: models.PolicyDocument{
+						Statements: models.StatementList{{
+							Effect:     "Allow",
+							Principals: models.PrincipalMap{"Service": {"pods.eks.amazonaws.com"}},
+							Actions:    models.StringOrSlice{"sts:AssumeRole", "sts:TagSession"},
+						}},
+					},
+					InlinePolicies: []models.IAMPolicy{{
+						Name:     "wildcard-s3",
+						IsInline: true,
+						Document: models.PolicyDocument{
+							Statements: models.StatementList{{
+								Effect:    "Allow",
+								Actions:   models.StringOrSlice{"s3:*"},
+								Resources: models.StringOrSlice{"*"},
+							}},
+						},
+					}},
+				},
+				{
+					ARN:  "arn:aws:iam::123456789012:role/denied-role",
+					Name: "denied-role",
+					AssumeRolePolicy: models.PolicyDocument{
+						Statements: models.StatementList{{
+							Effect:     "Allow",
+							Principals: models.PrincipalMap{"Federated": {oidcARN}},
+							Actions:    models.StringOrSlice{"sts:AssumeRoleWithWebIdentity"},
+							Conditions: models.ConditionMap{
+								"StringEquals": {
+									oidcURL + ":aud": {"sts.amazonaws.com"},
+									oidcURL + ":sub": {"system:serviceaccount:prod:denied-sa"},
+								},
+							},
+						}},
+					},
+					InlinePolicies: []models.IAMPolicy{
+						{
+							Name:     "allow-all-secrets",
+							IsInline: true,
+							Document: models.PolicyDocument{
+								Statements: models.StatementList{{
+									Effect:    "Allow",
+									Actions:   models.StringOrSlice{"secretsmanager:GetSecretValue"},
+									Resources: models.StringOrSlice{"*"},
+								}},
+							},
+						},
+						{
+							Name:     "explicit-deny-secrets",
+							IsInline: true,
+							Document: models.PolicyDocument{
+								Statements: models.StatementList{{
+									Effect:    "Deny",
+									Actions:   models.StringOrSlice{"secretsmanager:*"},
+									Resources: models.StringOrSlice{"*"},
+								}},
+							},
+						},
+					},
+				},
+			},
+			Resources: []models.AWSResource{
+				{
+					ARN:  "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod-db-AbCdEf",
+					Type: models.ResourceSecretsManagerSecret,
+					Name: "prod-db",
+				},
+			},
+		},
+		Kubernetes: models.KubeSnapshot{
+			ClusterName:   "eks-prod",
+			OIDCIssuerURL: "https://" + oidcURL,
+			Workloads: []models.Workload{
+				{
+					ID:                 "k8s:eks-prod:ns/prod:deployment/payments-api",
+					Kind:               models.WorkloadDeployment,
+					Namespace:          "prod",
+					Name:               "payments-api",
+					ServiceAccountName: "payments-sa",
+				},
+				{
+					ID:                 "k8s:eks-prod:ns/data:statefulset/analytics-worker",
+					Kind:               models.WorkloadStatefulSet,
+					Namespace:          "data",
+					Name:               "analytics-worker",
+					ServiceAccountName: "analytics-sa",
+				},
+				{
+					ID:                 "k8s:eks-prod:ns/prod:deployment/denied-app",
+					Kind:               models.WorkloadDeployment,
+					Namespace:          "prod",
+					Name:               "denied-app",
+					ServiceAccountName: "denied-sa",
+				},
+			},
+			ServiceAccounts: []models.ServiceAccount{
+				{
+					ID:          "k8s:eks-prod:ns/prod:sa/payments-sa",
+					Namespace:   "prod",
+					Name:        "payments-sa",
+					Annotations: map[string]string{"eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/payments-role"},
+				},
+				{
+					ID:        "k8s:eks-prod:ns/data:sa/analytics-sa",
+					Namespace: "data",
+					Name:      "analytics-sa",
+				},
+				{
+					ID:          "k8s:eks-prod:ns/prod:sa/denied-sa",
+					Namespace:   "prod",
+					Name:        "denied-sa",
+					Annotations: map[string]string{"eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/denied-role"},
+				},
+			},
+		},
+	}
+
+	corr, err := correlate.NewCorrelator().Correlate(context.Background(), env)
+	if err != nil {
+		t.Fatalf("Correlate failed: %v", err)
+	}
+	g, err := graph.NewBuilder().Build(context.Background(), env, corr)
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	report, err := NewAnalyzer().Analyze(context.Background(), g, env, corr)
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+
+	var hasCriticalSecret, hasPodIDWildcard, hasPodIDTrustFlag, hasDeniedFalsePositive bool
+	for _, f := range report.Findings {
+		if f.RuleID == "IAMPATH-001" && f.Severity == models.SeverityCritical && f.AffectedResource.Name == "prod-db" {
+			hasCriticalSecret = true
+		}
+		if f.RuleID == "IAMPATH-002" && f.AffectedResource.Type == models.NodeWildcardResource {
+			hasPodIDWildcard = true
+		}
+		if f.RuleID == "IAMPATH-003" && f.AffectedResource.Name == "analytics-s3-role" {
+			hasPodIDTrustFlag = true
+		}
+		if len(f.AttackPath) > 0 && f.AttackPath[0].FromNodeID == "k8s:eks-prod:ns/prod:deployment/denied-app" {
+			hasDeniedFalsePositive = true
+		}
+	}
+
+	if !hasCriticalSecret {
+		t.Error("expected CRITICAL IAMPATH-001 finding for payments-api -> prod-db secret")
+	}
+	if !hasPodIDWildcard {
+		t.Error("expected IAMPATH-002 finding for analytics-worker wildcard S3 permissions")
+	}
+	if !hasPodIDTrustFlag {
+		t.Error("expected IAMPATH-003 finding for analytics-s3-role missing Pod Identity source guard")
+	}
+	if hasDeniedFalsePositive {
+		t.Error("did not expect active attack-path finding for denied-app (Explicit Deny must block)")
+	}
+}
+
+func TestAnalyzeRBACLateralPivotToAWSSecret(t *testing.T) {
+	t.Parallel()
+
+	oidcURL := "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+	oidcARN := "arn:aws:iam::123456789012:oidc-provider/" + oidcURL
+
+	env := &models.EnvironmentSnapshot{
+		SchemaVersion: models.SchemaVersion,
+		Source:        models.SourceFixture,
+		AWS: models.AWSSnapshot{
+			AccountID:     "123456789012",
+			Partition:     "aws",
+			OIDCProviders: []models.OIDCProvider{{ARN: oidcARN, URL: oidcURL}},
+			IAMRoles: []models.IAMRole{{
+				ARN:  "arn:aws:iam::123456789012:role/payments-role",
+				Name: "payments-role",
+				AssumeRolePolicy: models.PolicyDocument{
+					Statements: models.StatementList{{
+						Effect:     "Allow",
+						Principals: models.PrincipalMap{"Federated": {oidcARN}},
+						Actions:    models.StringOrSlice{"sts:AssumeRoleWithWebIdentity"},
+						Conditions: models.ConditionMap{
+							"StringEquals": {
+								oidcURL + ":aud": {"sts.amazonaws.com"},
+								oidcURL + ":sub": {"system:serviceaccount:prod:payments-sa"},
+							},
+						},
+					}},
+				},
+				InlinePolicies: []models.IAMPolicy{{
+					Name:     "read-db-secret",
+					IsInline: true,
+					Document: models.PolicyDocument{
+						Statements: models.StatementList{{
+							Effect:    "Allow",
+							Actions:   models.StringOrSlice{"secretsmanager:GetSecretValue"},
+							Resources: models.StringOrSlice{"*"},
+						}},
+					},
+				}},
+			}},
+			Resources: []models.AWSResource{{
+				ARN:  "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod-db-AbCdEf",
+				Type: models.ResourceSecretsManagerSecret,
+				Name: "prod-db",
+			}},
+		},
+		Kubernetes: models.KubeSnapshot{
+			ClusterName:   "eks-prod",
+			OIDCIssuerURL: "https://" + oidcURL,
+			Workloads: []models.Workload{
+				{
+					ID:                 "k8s:eks-prod:ns/prod:deployment/public-web",
+					Kind:               models.WorkloadDeployment,
+					Namespace:          "prod",
+					Name:               "public-web",
+					ServiceAccountName: "web-sa",
+				},
+				{
+					ID:                 "k8s:eks-prod:ns/prod:deployment/payments-api",
+					Kind:               models.WorkloadDeployment,
+					Namespace:          "prod",
+					Name:               "payments-api",
+					ServiceAccountName: "payments-sa",
+				},
+			},
+			ServiceAccounts: []models.ServiceAccount{
+				{ID: "k8s:eks-prod:ns/prod:sa/web-sa", Namespace: "prod", Name: "web-sa"},
+				{
+					ID:          "k8s:eks-prod:ns/prod:sa/payments-sa",
+					Namespace:   "prod",
+					Name:        "payments-sa",
+					Annotations: map[string]string{"eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/payments-role"},
+				},
+			},
+			Roles: []models.RBACRole{{
+				ID:        "k8s:eks-prod:ns/prod:role/token-minter",
+				Kind:      "Role",
+				Namespace: "prod",
+				Name:      "token-minter",
+				Rules: []models.PolicyRule{{
+					APIGroups: []string{""},
+					Resources: []string{"serviceaccounts/token"},
+					Verbs:     []string{"create"},
+				}},
+			}},
+			Bindings: []models.RBACBinding{{
+				ID:        "k8s:eks-prod:ns/prod:rolebinding/web-mint-tokens",
+				Kind:      "RoleBinding",
+				Namespace: "prod",
+				Name:      "web-mint-tokens",
+				RoleKind:  "Role",
+				RoleName:  "token-minter",
+				Subjects:  []models.RBACSubject{{Kind: "ServiceAccount", Namespace: "prod", Name: "web-sa"}},
+			}},
+		},
+	}
+
+	corr, err := correlate.NewCorrelator().Correlate(context.Background(), env)
+	if err != nil {
+		t.Fatalf("Correlate failed: %v", err)
+	}
+	g, err := graph.NewBuilder().Build(context.Background(), env, corr)
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	report, err := NewAnalyzer().Analyze(context.Background(), g, env, corr)
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+
+	var foundPivotAttack, foundExcessiveRBAC bool
+	for _, f := range report.Findings {
+		if f.RuleID == "IAMPATH-001" &&
+			len(f.AttackPath) == 4 &&
+			f.AttackPath[0].FromNodeID == "k8s:eks-prod:ns/prod:deployment/public-web" &&
+			f.AttackPath[1].EdgeType == models.EdgeCanPivotTo {
+			foundPivotAttack = true
+		}
+		if f.RuleID == "IAMPATH-005" && f.Severity == models.SeverityHigh {
+			foundExcessiveRBAC = true
+		}
+	}
+
+	if !foundPivotAttack {
+		t.Error("expected 4-hop attack path from public-web via CAN_PIVOT_TO to prod-db secret")
+	}
+	if !foundExcessiveRBAC {
+		t.Error("expected HIGH IAMPATH-005 excessive RBAC finding for serviceaccounts/token create")
+	}
+}

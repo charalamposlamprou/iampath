@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "v1alpha1",
+  "collectedAt": "2026-11-28T09:30:00Z",
+  "source": "fixture",
+  "aws": {
+    "accountId": "123456789012",
+    "partition": "aws",
+    "regions": ["us-east-1"],
+    "oidcProviders": [
+      {
+        "arn": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+        "url": "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+      }
+    ],
+    "iamRoles": [
+      {
+        "arn": "arn:aws:iam::123456789012:role/payments-secrets-role",
+        "name": "payments-secrets-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:aud": "sts.amazonaws.com",
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:sub": "system:serviceaccount:prod:payments-sa"
+                }
+              }
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "payments-read-db-secret",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": ["secretsmanager:GetSecretValue"],
+                  "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "arn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-AbCdEf",
+        "type": "SecretsManagerSecret",
+        "name": "prod/payments/db",
+        "region": "us-east-1"
+      }
+    ]
+  },
+  "kubernetes": {
+    "clusterName": "prod-eks",
+    "oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+    "namespaces": [
+      { "name": "prod" }
+    ],
+    "workloads": [
+      {
+        "id": "k8s:prod-eks:ns/prod:deployment/public-web",
+        "kind": "Deployment",
+        "namespace": "prod",
+        "name": "public-web",
+        "serviceAccountName": "web-sa"
+      },
+      {
+        "id": "k8s:prod-eks:ns/prod:deployment/payments-api",
+        "kind": "Deployment",
+        "namespace": "prod",
+        "name": "payments-api",
+        "serviceAccountName": "payments-sa"
+      }
+    ],
+    "serviceAccounts": [
+      {
+        "id": "k8s:prod-eks:ns/prod:sa/web-sa",
+        "namespace": "prod",
+        "name": "web-sa"
+      },
+      {
+        "id": "k8s:prod-eks:ns/prod:sa/payments-sa",
+        "namespace": "prod",
+        "name": "payments-sa",
+        "annotations": {
+          "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/payments-secrets-role"
+        }
+      }
+    ],
+    "roles": [
+      {
+        "id": "k8s:prod-eks:ns/prod:role/token-minter",
+        "kind": "Role",
+        "namespace": "prod",
+        "name": "token-minter",
+        "rules": [
+          {
+            "apiGroups": [""],
+            "resources": ["serviceaccounts/token"],
+            "verbs": ["create"]
+          }
+        ]
+      }
+    ],
+    "bindings": [
+      {
+        "id": "k8s:prod-eks:ns/prod:rolebinding/web-mint-tokens",
+        "kind": "RoleBinding",
+        "namespace": "prod",
+        "name": "web-mint-tokens",
+        "roleKind": "Role",
+        "roleName": "token-minter",
+        "subjects": [
+          {
+            "kind": "ServiceAccount",
+            "namespace": "prod",
+            "name": "web-sa"
+          }
+        ]
+      }
+    ]
+  }
+}

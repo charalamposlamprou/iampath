@@ -1,0 +1,266 @@
+{
+  "schemaVersion": "v1alpha1",
+  "collectedAt": "2026-11-28T09:00:00Z",
+  "source": "fixture",
+  "aws": {
+    "accountId": "123456789012",
+    "partition": "aws",
+    "regions": ["us-east-1"],
+    "eksClusters": [
+      {
+        "arn": "arn:aws:eks:us-east-1:123456789012:cluster/prod-eks",
+        "name": "prod-eks",
+        "region": "us-east-1",
+        "oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+      }
+    ],
+    "oidcProviders": [
+      {
+        "arn": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+        "url": "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+      }
+    ],
+    "podIdentityAssociations": [
+      {
+        "associationId": "a-podid-analytics-001",
+        "clusterName": "prod-eks",
+        "namespace": "data",
+        "serviceAccount": "analytics-sa",
+        "roleArn": "arn:aws:iam::123456789012:role/analytics-s3-role"
+      }
+    ],
+    "iamPolicies": [
+      {
+        "arn": "arn:aws:iam::123456789012:policy/ExplicitDenySecrets",
+        "name": "ExplicitDenySecrets",
+        "document": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenySecretsRead",
+              "Effect": "Deny",
+              "Action": "secretsmanager:*",
+              "Resource": "*"
+            }
+          ]
+        }
+      }
+    ],
+    "iamRoles": [
+      {
+        "arn": "arn:aws:iam::123456789012:role/payments-secrets-role",
+        "name": "payments-secrets-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:aud": "sts.amazonaws.com",
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:sub": "system:serviceaccount:prod:payments-sa"
+                }
+              }
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "payments-read-db-secret",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "AllowGetDbSecret",
+                  "Effect": "Allow",
+                  "Action": [
+                    "secretsmanager:GetSecretValue",
+                    "secretsmanager:DescribeSecret"
+                  ],
+                  "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-*"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/analytics-s3-role",
+        "name": "analytics-s3-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "pods.eks.amazonaws.com"
+              },
+              "Action": [
+                "sts:AssumeRole",
+                "sts:TagSession"
+              ]
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "analytics-wildcard-s3",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "WildcardS3",
+                  "Effect": "Allow",
+                  "Action": "s3:*",
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/billing-restricted-role",
+        "name": "billing-restricted-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:aud": "sts.amazonaws.com",
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:sub": "system:serviceaccount:prod:billing-sa"
+                }
+              }
+            }
+          ]
+        },
+        "attachedPolicyArns": [
+          "arn:aws:iam::123456789012:policy/ExplicitDenySecrets"
+        ],
+        "inlinePolicies": [
+          {
+            "name": "allow-secrets",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "arn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-AbCdEf",
+        "type": "SecretsManagerSecret",
+        "name": "prod/payments/db",
+        "region": "us-east-1",
+        "attributes": {
+          "kmsKeyArn": "arn:aws:kms:us-east-1:123456789012:key/11112222-3333-4444-5555-666677778888"
+        }
+      },
+      {
+        "arn": "arn:aws:s3:::prod-customer-exports",
+        "type": "S3Bucket",
+        "name": "prod-customer-exports",
+        "region": "us-east-1"
+      },
+      {
+        "arn": "arn:aws:kms:us-east-1:123456789012:key/11112222-3333-4444-5555-666677778888",
+        "type": "KMSKey",
+        "name": "payments-kms-key",
+        "region": "us-east-1"
+      }
+    ]
+  },
+  "kubernetes": {
+    "clusterName": "prod-eks",
+    "region": "us-east-1",
+    "accountId": "123456789012",
+    "oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+    "namespaces": [
+      { "name": "prod" },
+      { "name": "data" },
+      { "name": "dev" }
+    ],
+    "workloads": [
+      {
+        "id": "k8s:prod-eks:ns/prod:deployment/payments-api",
+        "kind": "Deployment",
+        "namespace": "prod",
+        "name": "payments-api",
+        "serviceAccountName": "payments-sa"
+      },
+      {
+        "id": "k8s:prod-eks:ns/data:statefulset/analytics-worker",
+        "kind": "StatefulSet",
+        "namespace": "data",
+        "name": "analytics-worker",
+        "serviceAccountName": "analytics-sa"
+      },
+      {
+        "id": "k8s:prod-eks:ns/prod:deployment/billing-job",
+        "kind": "Deployment",
+        "namespace": "prod",
+        "name": "billing-job",
+        "serviceAccountName": "billing-sa"
+      },
+      {
+        "id": "k8s:prod-eks:ns/dev:deployment/broken-app",
+        "kind": "Deployment",
+        "namespace": "dev",
+        "name": "broken-app",
+        "serviceAccountName": "broken-sa"
+      }
+    ],
+    "serviceAccounts": [
+      {
+        "id": "k8s:prod-eks:ns/prod:sa/payments-sa",
+        "namespace": "prod",
+        "name": "payments-sa",
+        "annotations": {
+          "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/payments-secrets-role"
+        }
+      },
+      {
+        "id": "k8s:prod-eks:ns/data:sa/analytics-sa",
+        "namespace": "data",
+        "name": "analytics-sa"
+      },
+      {
+        "id": "k8s:prod-eks:ns/prod:sa/billing-sa",
+        "namespace": "prod",
+        "name": "billing-sa",
+        "annotations": {
+          "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/billing-restricted-role"
+        }
+      },
+      {
+        "id": "k8s:prod-eks:ns/dev:sa/broken-sa",
+        "namespace": "dev",
+        "name": "broken-sa",
+        "annotations": {
+          "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/payments-secrets-role"
+        }
+      }
+    ]
+  }
+}

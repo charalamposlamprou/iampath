@@ -1,0 +1,28 @@
+# Binaries & build outputs
+/bin/
+/dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+iampath
+
+# Test & coverage artifacts
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Local config / env files (never commit credentials or local overrides)
+.env
+.env.*
+*.local.yaml
+*.local.yml

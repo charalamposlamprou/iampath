@@ -1,0 +1,33 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: iampath-readonly
+  labels:
+    app.kubernetes.io/name: iampath
+rules:
+  - apiGroups: [""]
+    resources:
+      - namespaces
+      - pods
+      - serviceaccounts
+    verbs:
+      - get
+      - list
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+      - statefulsets
+      - daemonsets
+    verbs:
+      - get
+      - list
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources:
+      - roles
+      - rolebindings
+      - clusterroles
+      - clusterrolebindings
+    verbs:
+      - get
+      - list
+# Explicitly omitted: secrets, configmaps, pods/exec, and any mutating verbs.
