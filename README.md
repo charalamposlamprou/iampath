@@ -62,6 +62,20 @@ make fmt        # Format Go sources
 make vet        # Run go vet
 make test-race  # Run all tests with race detector & coverage
 make build      # Build bin/iampath
+
+# Run the interactive local dashboard from any saved or fixture snapshot
+go run ./cmd/iampath dashboard --fixture test/fixtures/eks-irsa-and-pod-identity.json
+```
+
+### AWS Emulator Integration Test
+
+Run the live discovery integration test against LocalStack (or another compatible AWS emulator):
+
+```bash
+docker compose -f docker-compose.emulator.yml up -d
+AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
+IAMPATH_AWS_EMULATOR_ENDPOINT=http://localhost:4566 \
+go test -tags=integration ./internal/aws
 ```
 
 ## Security Principles

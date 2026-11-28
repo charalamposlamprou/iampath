@@ -24,8 +24,9 @@ import (
 
 // DiscoverOptions controls AWS SDK configuration. Credentials always use the standard SDK chain.
 type DiscoverOptions struct {
-	Profile string
-	Region  string
+	Profile     string
+	Region      string
+	EndpointURL string
 }
 
 // Discoverer collects the IAM and EKS metadata needed to validate workload identities.
@@ -49,6 +50,9 @@ func NewDiscoverer(ctx context.Context, opts DiscoverOptions, logger *slog.Logge
 	}
 	if opts.Region != "" {
 		loadOptions = append(loadOptions, awscfg.WithRegion(opts.Region))
+	}
+	if opts.EndpointURL != "" {
+		loadOptions = append(loadOptions, awscfg.WithBaseEndpoint(opts.EndpointURL))
 	}
 	cfg, err := awscfg.LoadDefaultConfig(ctx, loadOptions...)
 	if err != nil {

@@ -56,6 +56,7 @@ func NewRootCmd() *cobra.Command {
 	pf.StringVar(&opts.severity, "severity", "", "Minimum finding severity (CRITICAL|HIGH|MEDIUM|LOW|INFO)")
 
 	cmd.AddCommand(
+		newDashboardCmd(opts),
 		newScanCmd(opts),
 		newGraphCmd(opts),
 		newFindingsCmd(opts),
