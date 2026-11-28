@@ -6,7 +6,7 @@
 *.dll
 *.so
 *.dylib
-iampath
+/iampath
 
 # Test & coverage artifacts
 *.test
