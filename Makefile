@@ -4,7 +4,7 @@ VERSION ?= dev
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 LDFLAGS := -s -w -X github.com/iampath/iampath/cmd/iampath/cli.Version=$(VERSION) -X github.com/iampath/iampath/cmd/iampath/cli.Commit=$(COMMIT)
 
-.PHONY: all build test test-race test-integration emulator-up emulator-down vet fmt lint clean
+.PHONY: all build test test-race test-integration emulator-up emulator-down lab-up lab-verify lab-down vet fmt lint clean
 
 all: fmt vet test-race build
 
@@ -27,6 +27,19 @@ emulator-down:
 
 test-integration:
 	./test/emulator/run-integration.sh
+
+# Terraform lab in a real AWS test account; see test/lab/README.md. Costs about $0.10/hour while up.
+LAB_REGION ?= us-east-1
+
+lab-up:
+	terraform -chdir=test/lab/terraform init -input=false
+	terraform -chdir=test/lab/terraform apply -var region=$(LAB_REGION)
+
+lab-verify:
+	./test/lab/verify.sh
+
+lab-down:
+	terraform -chdir=test/lab/terraform destroy -var region=$(LAB_REGION)
 
 vet:
 	go vet ./...
