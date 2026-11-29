@@ -45,6 +45,23 @@ jobs:
         with:
           version: v2.1.6
 
+  docker:
+    name: Docker Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: make docker-build VERSION=ci
+
+      - name: Smoke test image
+        run: |
+          docker run --rm iampath:ci version
+          docker run --rm -v "$PWD/test/fixtures:/work:ro" iampath:ci scan all --fixture /work/iam-role-chain.json --output json \
+            | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['summary']['totalFindings'] > 0, r['summary']; print('findings:', r['summary']['totalFindings'])"
+
   integration:
     name: AWS Emulator Integration
     runs-on: ubuntu-latest
