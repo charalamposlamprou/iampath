@@ -2,10 +2,12 @@ package analyzer
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/iampath/iampath/internal/correlate"
 	"github.com/iampath/iampath/internal/graph"
+	"github.com/iampath/iampath/internal/snapshot"
 	"github.com/iampath/iampath/pkg/models"
 )
 
@@ -350,5 +352,75 @@ func TestAnalyzeRBACLateralPivotToAWSSecret(t *testing.T) {
 	}
 	if !foundExcessiveRBAC {
 		t.Error("expected HIGH IAMPATH-005 excessive RBAC finding for serviceaccounts/token create")
+	}
+}
+
+func TestAnalyzeMultiHopAssumeRoleChain(t *testing.T) {
+	t.Parallel()
+
+	env, err := snapshot.NewFileStore().Load(context.Background(), "../../test/fixtures/iam-role-chain.json")
+	if err != nil {
+		t.Fatalf("load fixture: %v", err)
+	}
+	corr, err := correlate.NewCorrelator().Correlate(context.Background(), env)
+	if err != nil {
+		t.Fatalf("Correlate failed: %v", err)
+	}
+	g, err := graph.NewBuilder().Build(context.Background(), env, corr)
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	report, err := NewAnalyzer().Analyze(context.Background(), g, env, corr)
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+
+	const (
+		workload  = "k8s:prod-eks:ns/prod:deployment/orders-api"
+		secretARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-AbCdEf"
+	)
+	wantPath := []struct {
+		edge models.EdgeType
+		to   string
+	}{
+		{models.EdgeRunsAs, "k8s:prod-eks:ns/prod:sa/orders-sa"},
+		{models.EdgeAssumesRole, "arn:aws:iam::123456789012:role/orders-role"},
+		{models.EdgeAssumesRole, "arn:aws:iam::123456789012:role/deploy-role"},
+		{models.EdgeAssumesRole, "arn:aws:iam::123456789012:role/data-admin-role"},
+		{models.EdgeCanAccess, secretARN},
+	}
+
+	var chained *models.Finding
+	for i := range report.Findings {
+		f := &report.Findings[i]
+		if f.RuleID == "IAMPATH-001" && f.AffectedResource.ID == secretARN {
+			chained = f
+		}
+		if f.AffectedResource.ID == "arn:aws:s3:::prod-audit-logs" {
+			t.Errorf("audit-role is not assumable by orders-role, but found finding %q", f.Title)
+		}
+	}
+	if chained == nil {
+		t.Fatal("expected IAMPATH-001 finding for orders-api reaching prod/payments/db via role chain")
+	}
+	if chained.Severity != models.SeverityCritical {
+		t.Errorf("expected CRITICAL severity for GetSecretValue via chain, got %s", chained.Severity)
+	}
+	if len(chained.AttackPath) != len(wantPath) {
+		t.Fatalf("expected %d-hop path, got %d: %+v", len(wantPath), len(chained.AttackPath), chained.AttackPath)
+	}
+	if chained.AttackPath[0].FromNodeID != workload {
+		t.Errorf("expected path to start at %s, got %s", workload, chained.AttackPath[0].FromNodeID)
+	}
+	for i, step := range wantPath {
+		if chained.AttackPath[i].EdgeType != step.edge || chained.AttackPath[i].ToNodeID != step.to {
+			t.Errorf("hop %d: expected %s -> %s, got %s -> %s", i, step.edge, step.to, chained.AttackPath[i].EdgeType, chained.AttackPath[i].ToNodeID)
+		}
+	}
+	if !strings.Contains(chained.Explanation, "sts:AssumeRole") {
+		t.Errorf("expected explanation to mention role chaining, got %q", chained.Explanation)
+	}
+	if len(chained.Remediation.Steps) == 0 || !strings.Contains(chained.Remediation.Steps[0], "Break the sts:AssumeRole chain") {
+		t.Errorf("expected role-chain remediation first, got %v", chained.Remediation.Steps)
 	}
 }

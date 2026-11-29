@@ -167,6 +167,22 @@ func (b *DefaultBuilder) Build(
 		})
 	}
 
+	// 4b. Add inferred role-to-role ASSUMES_ROLE edges from sts:AssumeRole chaining.
+	for _, chain := range corr.RoleChains {
+		g.AddEdge(&models.Edge{
+			ID:           edgeID(chain.SourceRole.ARN, models.EdgeAssumesRole, chain.TargetRole.ARN),
+			Source:       chain.SourceRole.ARN,
+			Target:       chain.TargetRole.ARN,
+			Type:         models.EdgeAssumesRole,
+			Provenance:   models.ProvenanceInferred,
+			AccessStatus: chain.AccessStatus,
+			Actions:      []string{"sts:AssumeRole"},
+			Conditions:   chain.Conditions,
+			Explanation:  chain.Explanation,
+			Evidence:     chain.Evidence,
+		})
+	}
+
 	// 5. Add AWSResource nodes and ENCRYPTED_BY edges where metadata exists.
 	for _, res := range env.AWS.Resources {
 		g.AddNode(&models.Node{

@@ -66,6 +66,7 @@ type CorrelationResult struct {
 	RBACBindings       []RBACBindingLink
 	RBACPivots         []RBACPivot
 	ExcessiveRBAC      []ExcessiveRBACGrant
+	RoleChains         []RoleChainLink
 }
 
 // Correlator validates identity relationships across Kubernetes and AWS snapshots.
@@ -169,6 +170,9 @@ func (c *DefaultCorrelator) Correlate(ctx context.Context, env *models.Environme
 
 	// 4. Kubernetes RBAC bindings, lateral pivot edges, and excessive RBAC grants.
 	correlateRBAC(env, res)
+
+	// 5. IAM role-to-role sts:AssumeRole chaining.
+	correlateRoleChains(env, res)
 
 	return res, nil
 }

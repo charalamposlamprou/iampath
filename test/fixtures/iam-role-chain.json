@@ -1,0 +1,180 @@
+{
+  "schemaVersion": "v1alpha1",
+  "collectedAt": "2026-11-29T09:00:00Z",
+  "source": "fixture",
+  "aws": {
+    "accountId": "123456789012",
+    "partition": "aws",
+    "regions": ["us-east-1"],
+    "eksClusters": [
+      {
+        "arn": "arn:aws:eks:us-east-1:123456789012:cluster/prod-eks",
+        "name": "prod-eks",
+        "region": "us-east-1",
+        "oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+      }
+    ],
+    "oidcProviders": [
+      {
+        "arn": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+        "url": "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+      }
+    ],
+    "iamRoles": [
+      {
+        "arn": "arn:aws:iam::123456789012:role/orders-role",
+        "name": "orders-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:aud": "sts.amazonaws.com",
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:sub": "system:serviceaccount:prod:orders-sa"
+                }
+              }
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "assume-deploy-role",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "AssumeDeploy",
+                  "Effect": "Allow",
+                  "Action": "sts:AssumeRole",
+                  "Resource": "arn:aws:iam::123456789012:role/deploy-role"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/deploy-role",
+        "name": "deploy-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "AWS": "arn:aws:iam::123456789012:root" },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        }
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/data-admin-role",
+        "name": "data-admin-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "AWS": "arn:aws:iam::123456789012:role/deploy-role" },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "read-payments-secret",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "ReadPaymentsDbSecret",
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-*"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/audit-role",
+        "name": "audit-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "AWS": "arn:aws:iam::123456789012:root" },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "read-audit-bucket",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:GetObject",
+                  "Resource": "arn:aws:s3:::prod-audit-logs/*"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "arn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-AbCdEf",
+        "type": "SecretsManagerSecret",
+        "name": "prod/payments/db",
+        "region": "us-east-1"
+      },
+      {
+        "arn": "arn:aws:s3:::prod-audit-logs",
+        "type": "S3Bucket",
+        "name": "prod-audit-logs",
+        "region": "us-east-1"
+      }
+    ]
+  },
+  "kubernetes": {
+    "clusterName": "prod-eks",
+    "region": "us-east-1",
+    "accountId": "123456789012",
+    "oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+    "namespaces": [{ "name": "prod" }],
+    "workloads": [
+      {
+        "id": "k8s:prod-eks:ns/prod:deployment/orders-api",
+        "kind": "Deployment",
+        "namespace": "prod",
+        "name": "orders-api",
+        "serviceAccountName": "orders-sa"
+      }
+    ],
+    "serviceAccounts": [
+      {
+        "id": "k8s:prod-eks:ns/prod:sa/orders-sa",
+        "namespace": "prod",
+        "name": "orders-sa",
+        "annotations": {
+          "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/orders-role"
+        }
+      }
+    ]
+  }
+}
