@@ -98,4 +98,12 @@ func TestBuildAndFindAttackPaths(t *testing.T) {
 	if len(cy.Elements.Edges) != 4 {
 		t.Errorf("expected 4 edges (RUNS_AS, ASSUMES_ROLE, HAS_POLICY, CAN_ACCESS), got %d", len(cy.Elements.Edges))
 	}
+	for _, e := range cy.Elements.Edges {
+		if e.Data["type"] != string(models.EdgeAssumesRole) {
+			continue
+		}
+		if ev, ok := e.Data["evidence"].([]models.Evidence); !ok || len(ev) == 0 {
+			t.Errorf("expected ASSUMES_ROLE edge to export its evidence, got %v", e.Data["evidence"])
+		}
+	}
 }

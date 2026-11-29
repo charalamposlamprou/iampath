@@ -71,6 +71,8 @@ make build      # Build bin/iampath
 go run ./cmd/iampath dashboard --fixture test/fixtures/eks-irsa-and-pod-identity.json
 ```
 
+The dashboard (http://127.0.0.1:8080) lays the graph out left to right from workloads to AWS resources. Selecting a finding highlights its attack path and lists every hop with the evidence that allows it, followed by remediation steps. Click any node or connection to inspect it. Keyboard: `/` filters findings, `j`/`k` move between them, `Esc` steps back, and `+`/`-`/`0` zoom the graph. It makes no external network requests and follows your system light/dark setting.
+
 ### AWS Emulator Integration Test
 
 Run the live discovery integration test against [AWS Emulator](https://github.com/aws/aws-emulator), AWS's local emulator of the AWS APIs. Upstream publishes no prebuilt image, so `make emulator-up` builds one from `test/emulator/Dockerfile` (x86_64 or arm64) and starts it on `https://127.0.0.1:9297`:

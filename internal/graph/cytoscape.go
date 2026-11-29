@@ -80,6 +80,12 @@ func ToCytoscape(g *models.Graph) CytoscapeGraph {
 		if len(e.Actions) > 0 {
 			data["actions"] = e.Actions
 		}
+		if len(e.Conditions) > 0 {
+			data["conditions"] = e.Conditions
+		}
+		if len(e.Evidence) > 0 {
+			data["evidence"] = e.Evidence
+		}
 		edges = append(edges, CytoscapeEdge{Data: data})
 	}
 
