@@ -114,3 +114,17 @@ func TestCLIVersion(t *testing.T) {
 		t.Errorf("unexpected version output: %q", stdout.String())
 	}
 }
+
+func TestCLIAcceptsKubeContextAndRegionList(t *testing.T) {
+	t.Parallel()
+
+	var stdout, stderr bytes.Buffer
+	cmd := cli.NewRootCmd()
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"scan", "all", "--fixture", fixturePath(t), "--kube-context", "prod-eu",
+		"--aws-region", "us-east-1,eu-west-1", "--aws-region", "ap-south-1", "--output", "json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("scan all with --kube-context and multiple --aws-region values failed: %v (stderr=%s)", err, stderr.String())
+	}
+}

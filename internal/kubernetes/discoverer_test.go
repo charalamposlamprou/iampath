@@ -3,6 +3,8 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -140,5 +142,42 @@ func TestClientDiscovererHandlesForbiddenClusterRolesGracefully(t *testing.T) {
 	}
 	if len(res.Warnings) != 1 || res.Warnings[0].Component != "k8s.clusterroles" {
 		t.Errorf("expected warning for k8s.clusterroles, got %+v", res.Warnings)
+	}
+}
+
+func TestNewDiscovererFromConfigReadsEKSRegion(t *testing.T) {
+	t.Parallel()
+	kubeconfig := filepath.Join(t.TempDir(), "config")
+	content := `apiVersion: v1
+kind: Config
+clusters:
+- name: arn:aws:eks:eu-west-1:123456789012:cluster/prod
+  cluster:
+    server: https://example.eks.amazonaws.com
+contexts:
+- name: prod-eu
+  context:
+    cluster: arn:aws:eks:eu-west-1:123456789012:cluster/prod
+    user: someone
+- name: other
+  context:
+    cluster: arn:aws:eks:us-east-1:123456789012:cluster/staging
+    user: someone
+current-context: other
+users:
+- name: someone
+  user:
+    token: not-used
+`
+	if err := os.WriteFile(kubeconfig, []byte(content), 0o600); err != nil {
+		t.Fatalf("write kubeconfig: %v", err)
+	}
+
+	d, err := NewDiscovererFromConfig(kubeconfig, "prod-eu", nil)
+	if err != nil {
+		t.Fatalf("NewDiscovererFromConfig: %v", err)
+	}
+	if d.clusterName != "prod" || d.region != "eu-west-1" || d.accountID != "123456789012" {
+		t.Errorf("expected prod in eu-west-1/123456789012, got %q %q %q", d.clusterName, d.region, d.accountID)
 	}
 }

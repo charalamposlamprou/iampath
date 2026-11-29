@@ -1,6 +1,9 @@
 package aws
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPolicyDocumentDecodesAWSURLFormat(t *testing.T) {
 	t.Parallel()
@@ -31,5 +34,30 @@ func TestResourcePolicyDocumentKeepsRawJSON(t *testing.T) {
 	}
 	if got := doc.Statements[0].Conditions["StringEquals"]["aws:PrincipalTag/team"]; len(got) != 1 || got[0] != "a+b" {
 		t.Errorf("expected condition value a+b to survive decoding, got %v", got)
+	}
+}
+
+func TestRegionsToScan(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		opts     DiscoverOptions
+		fallback string
+		want     []string
+	}{
+		{"explicit list wins", DiscoverOptions{Region: "us-west-2", Regions: []string{"us-east-1", "eu-west-1"}}, "ap-south-1", []string{"us-east-1", "eu-west-1"}},
+		{"single region", DiscoverOptions{Region: "us-west-2"}, "ap-south-1", []string{"us-west-2"}},
+		{"SDK default region", DiscoverOptions{}, "ap-south-1", []string{"ap-south-1"}},
+		{"duplicates and blanks dropped", DiscoverOptions{Regions: []string{"us-east-1", " ", "us-east-1", "eu-west-1"}}, "", []string{"us-east-1", "eu-west-1"}},
+		{"nothing configured", DiscoverOptions{}, "", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := regionsToScan(tc.opts, tc.fallback)
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("regionsToScan = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

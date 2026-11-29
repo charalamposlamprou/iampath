@@ -61,6 +61,11 @@ go run ./cmd/iampath scan kubernetes --namespace prod --save-snapshot k8s-snap.j
 # Combine live Kubernetes and AWS identity discovery into an attack-path report
 go run ./cmd/iampath scan all --aws-region us-east-1
 
+# Pick the cluster by kubeconfig context and scan several regions in one run
+# (IAM is read once; EKS, Secrets Manager, KMS, and RDS are read in every listed region)
+go run ./cmd/iampath scan all --aws-profile prod-audit --kube-context prod-eu \
+  --aws-region eu-west-1,us-east-1 --save-snapshot prod.json
+
 # Save a reusable AWS identity snapshot without contacting Kubernetes
 go run ./cmd/iampath scan aws --aws-region us-east-1 --save-snapshot aws-snap.json
 ```

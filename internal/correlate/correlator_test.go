@@ -191,3 +191,68 @@ func TestCorrelateIRSAAndPodIdentity(t *testing.T) {
 		}
 	})
 }
+
+func TestCorrelateSameClusterNameInTwoRegions(t *testing.T) {
+	t.Parallel()
+
+	usIssuer := "oidc.eks.us-east-1.amazonaws.com/id/USPROD"
+	euIssuer := "oidc.eks.eu-west-1.amazonaws.com/id/EUPROD"
+	euOIDC := "arn:aws:iam::123456789012:oidc-provider/" + euIssuer
+	roleARN := "arn:aws:iam::123456789012:role/payments-role"
+
+	env := &models.EnvironmentSnapshot{
+		SchemaVersion: models.SchemaVersion,
+		Source:        models.SourceLive,
+		AWS: models.AWSSnapshot{
+			AccountID: "123456789012",
+			Partition: "aws",
+			Regions:   []string{"us-east-1", "eu-west-1"},
+			EKSClusters: []models.EKSCluster{
+				{ARN: "arn:aws:eks:us-east-1:123456789012:cluster/prod", Name: "prod", Region: "us-east-1", OIDCIssuerURL: "https://" + usIssuer},
+				{ARN: "arn:aws:eks:eu-west-1:123456789012:cluster/prod", Name: "prod", Region: "eu-west-1", OIDCIssuerURL: "https://" + euIssuer},
+			},
+			OIDCProviders: []models.OIDCProvider{
+				{ARN: "arn:aws:iam::123456789012:oidc-provider/" + usIssuer, URL: usIssuer},
+				{ARN: euOIDC, URL: euIssuer},
+			},
+			PodIdentityAssociations: []models.PodIdentityAssociation{
+				{AssociationID: "a-us", ClusterName: "prod", Region: "us-east-1", Namespace: "prod", ServiceAccount: "worker-sa", RoleARN: roleARN},
+			},
+			IAMRoles: []models.IAMRole{{
+				ARN:  roleARN,
+				Name: "payments-role",
+				AssumeRolePolicy: models.PolicyDocument{Statements: models.StatementList{
+					{
+						Effect:     "Allow",
+						Principals: models.PrincipalMap{"Federated": {euOIDC}},
+						Actions:    models.StringOrSlice{"sts:AssumeRoleWithWebIdentity"},
+						Conditions: models.ConditionMap{"StringEquals": {
+							euIssuer + ":aud": {"sts.amazonaws.com"},
+							euIssuer + ":sub": {"system:serviceaccount:prod:payments-sa"},
+						}},
+					},
+					{Effect: "Allow", Principals: models.PrincipalMap{"Service": {"pods.eks.amazonaws.com"}}, Actions: models.StringOrSlice{"sts:AssumeRole", "sts:TagSession"}},
+				}},
+			}},
+		},
+		Kubernetes: models.KubeSnapshot{
+			ClusterName: "prod",
+			Region:      "eu-west-1",
+			ServiceAccounts: []models.ServiceAccount{
+				{ID: "k8s:prod:ns/prod:sa/payments-sa", Namespace: "prod", Name: "payments-sa", Annotations: map[string]string{irsaRoleAnnotation: roleARN}},
+				{ID: "k8s:prod:ns/prod:sa/worker-sa", Namespace: "prod", Name: "worker-sa"},
+			},
+		},
+	}
+
+	res, err := NewCorrelator().Correlate(context.Background(), env)
+	if err != nil {
+		t.Fatalf("Correlate failed: %v", err)
+	}
+	if len(res.IdentityLinks) != 1 || res.IdentityLinks[0].Mechanism != MechanismIRSA {
+		t.Fatalf("expected only the IRSA link validated against the eu-west-1 issuer, got %+v", res.IdentityLinks)
+	}
+	if len(res.MisconfiguredLinks) != 0 {
+		t.Errorf("expected no misconfigured links, got %+v", res.MisconfiguredLinks)
+	}
+}

@@ -26,32 +26,40 @@ import (
 
 // DiscoverOptions controls AWS SDK configuration. Credentials always use the standard SDK chain.
 type DiscoverOptions struct {
-	Profile     string
+	Profile string
+	// Regions lists the regions to scan. When empty, Region is used, then the SDK's configured region.
+	Regions     []string
 	Region      string
 	EndpointURL string
 }
 
-// Discoverer collects the IAM and EKS metadata needed to validate workload identities.
+// Discoverer collects the IAM and EKS metadata needed to validate workload identities. IAM, STS, and
+// the S3 bucket listing are global; EKS, Secrets Manager, KMS, and RDS are read in every scanned region.
 type Discoverer struct {
-	iam     *iam.Client
+	iam      *iam.Client
+	sts      *sts.Client
+	s3       *s3.Client
+	regional []*regionClients
+	logger   *slog.Logger
+}
+
+// regionClients holds the clients for one region's regional services.
+type regionClients struct {
+	region  string
 	eks     *eks.Client
-	sts     *sts.Client
-	s3      *s3.Client
 	secrets *secretsmanager.Client
 	kms     *kms.Client
 	rds     *rds.Client
-	region  string
-	logger  *slog.Logger
 }
 
 // NewDiscoverer loads AWS's standard credential chain and creates read-only service clients.
 func NewDiscoverer(ctx context.Context, opts DiscoverOptions, logger *slog.Logger) (*Discoverer, error) {
-	loadOptions := make([]func(*awscfg.LoadOptions) error, 0, 2)
+	loadOptions := make([]func(*awscfg.LoadOptions) error, 0, 3)
 	if opts.Profile != "" {
 		loadOptions = append(loadOptions, awscfg.WithSharedConfigProfile(opts.Profile))
 	}
-	if opts.Region != "" {
-		loadOptions = append(loadOptions, awscfg.WithRegion(opts.Region))
+	if first := regionsToScan(opts, ""); len(first) > 0 {
+		loadOptions = append(loadOptions, awscfg.WithRegion(first[0]))
 	}
 	if opts.EndpointURL != "" {
 		loadOptions = append(loadOptions, awscfg.WithBaseEndpoint(opts.EndpointURL))
@@ -60,37 +68,71 @@ func NewDiscoverer(ctx context.Context, opts DiscoverOptions, logger *slog.Logge
 	if err != nil {
 		return nil, fmt.Errorf("load AWS configuration: %w", err)
 	}
-	if cfg.Region == "" {
+	regions := regionsToScan(opts, cfg.Region)
+	if len(regions) == 0 {
 		return nil, fmt.Errorf("AWS region is required; provide --aws-region or configure AWS_REGION")
 	}
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Discoverer{iam: iam.NewFromConfig(cfg), eks: eks.NewFromConfig(cfg), sts: sts.NewFromConfig(cfg), s3: s3.NewFromConfig(cfg), secrets: secretsmanager.NewFromConfig(cfg), kms: kms.NewFromConfig(cfg), rds: rds.NewFromConfig(cfg), region: cfg.Region, logger: logger}, nil
+	d := &Discoverer{iam: iam.NewFromConfig(cfg), sts: sts.NewFromConfig(cfg), s3: s3.NewFromConfig(cfg), logger: logger}
+	for _, region := range regions {
+		rc := cfg.Copy()
+		rc.Region = region
+		d.regional = append(d.regional, &regionClients{region: region, eks: eks.NewFromConfig(rc), secrets: secretsmanager.NewFromConfig(rc), kms: kms.NewFromConfig(rc), rds: rds.NewFromConfig(rc)})
+	}
+	return d, nil
+}
+
+// regionsToScan returns opts.Regions, else opts.Region, else fallback, without blanks or duplicates.
+func regionsToScan(opts DiscoverOptions, fallback string) []string {
+	candidates := opts.Regions
+	if len(candidates) == 0 {
+		candidates = []string{opts.Region}
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, r := range candidates {
+		r = strings.TrimSpace(r)
+		if r != "" && !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	if len(out) == 0 && fallback != "" {
+		out = []string{fallback}
+	}
+	return out
 }
 
 // Discover returns a SDK-agnostic, read-only AWS snapshot.
 func (d *Discoverer) Discover(ctx context.Context) (models.AWSSnapshot, []models.AnalysisWarning, error) {
-	if d == nil || d.iam == nil || d.eks == nil || d.sts == nil {
+	if d == nil || d.iam == nil || d.sts == nil || len(d.regional) == 0 {
 		return models.AWSSnapshot{}, nil, fmt.Errorf("AWS discoverer is not initialized")
 	}
 	identity, err := d.sts.GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {
 		return models.AWSSnapshot{}, nil, fmt.Errorf("get AWS caller identity: %w", err)
 	}
-	snap := models.AWSSnapshot{AccountID: awsutil.ToString(identity.Account), Partition: partitionFromARN(awsutil.ToString(identity.Arn)), Regions: []string{d.region}}
+	snap := models.AWSSnapshot{AccountID: awsutil.ToString(identity.Account), Partition: partitionFromARN(awsutil.ToString(identity.Arn))}
 	if snap.Partition == "" {
 		snap.Partition = "aws"
 	}
 	if err := d.discoverIAM(ctx, &snap); err != nil {
 		return models.AWSSnapshot{}, nil, err
 	}
-	warnings := d.discoverEKS(ctx, &snap)
-	warnings = append(warnings, d.discoverResources(ctx, &snap)...)
+	warnings := d.discoverS3(ctx, &snap)
+	for _, rc := range d.regional {
+		snap.Regions = append(snap.Regions, rc.region)
+		d.logger.Debug("discovering regional AWS resources", "region", rc.region)
+		warnings = append(warnings, rc.discoverEKS(ctx, &snap)...)
+		warnings = append(warnings, rc.discoverResources(ctx, &snap)...)
+	}
 	return snap, warnings, nil
 }
 
-func (d *Discoverer) discoverResources(ctx context.Context, snap *models.AWSSnapshot) []models.AnalysisWarning {
+// discoverS3 lists buckets once (the listing is global) and reads each policy from the bucket's own region.
+func (d *Discoverer) discoverS3(ctx context.Context, snap *models.AWSSnapshot) []models.AnalysisWarning {
 	var warnings []models.AnalysisWarning
 	if d.s3 != nil {
 		buckets, err := d.s3.ListBuckets(ctx, &s3.ListBucketsInput{})
@@ -102,8 +144,12 @@ func (d *Discoverer) discoverResources(ctx context.Context, snap *models.AWSSnap
 				if name == "" {
 					continue
 				}
-				resource := models.AWSResource{ARN: fmt.Sprintf("arn:%s:s3:::%s", snap.Partition, name), Type: models.ResourceS3Bucket, Name: name, Region: d.region}
-				policy, err := d.s3.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{Bucket: &name})
+				region := awsutil.ToString(bucket.BucketRegion)
+				if region == "" {
+					region = d.regional[0].region
+				}
+				resource := models.AWSResource{ARN: fmt.Sprintf("arn:%s:s3:::%s", snap.Partition, name), Type: models.ResourceS3Bucket, Name: name, Region: region}
+				policy, err := d.s3.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{Bucket: &name}, func(o *s3.Options) { o.Region = region })
 				if err != nil {
 					if !isAPIError(err, "NoSuchBucketPolicy") {
 						warnings = append(warnings, warning("s3.GetBucketPolicy", name, err))
@@ -120,6 +166,11 @@ func (d *Discoverer) discoverResources(ctx context.Context, snap *models.AWSSnap
 			}
 		}
 	}
+	return warnings
+}
+
+func (d *regionClients) discoverResources(ctx context.Context, snap *models.AWSSnapshot) []models.AnalysisWarning {
+	var warnings []models.AnalysisWarning
 	if d.secrets != nil {
 		pager := secretsmanager.NewListSecretsPaginator(d.secrets, &secretsmanager.ListSecretsInput{})
 		for pager.HasMorePages() {
@@ -310,7 +361,7 @@ func (d *Discoverer) role(ctx context.Context, name, arn, path, trust, boundaryA
 	return role, nil
 }
 
-func (d *Discoverer) discoverEKS(ctx context.Context, snap *models.AWSSnapshot) []models.AnalysisWarning {
+func (d *regionClients) discoverEKS(ctx context.Context, snap *models.AWSSnapshot) []models.AnalysisWarning {
 	var warnings []models.AnalysisWarning
 	pager := eks.NewListClustersPaginator(d.eks, &eks.ListClustersInput{})
 	for pager.HasMorePages() {
@@ -344,7 +395,7 @@ func (d *Discoverer) discoverEKS(ctx context.Context, snap *models.AWSSnapshot) 
 					if detail.Association == nil {
 						continue
 					}
-					snap.PodIdentityAssociations = append(snap.PodIdentityAssociations, models.PodIdentityAssociation{AssociationID: awsutil.ToString(association.AssociationId), ClusterName: name, Namespace: awsutil.ToString(association.Namespace), ServiceAccount: awsutil.ToString(association.ServiceAccount), RoleARN: awsutil.ToString(detail.Association.RoleArn)})
+					snap.PodIdentityAssociations = append(snap.PodIdentityAssociations, models.PodIdentityAssociation{AssociationID: awsutil.ToString(association.AssociationId), ClusterName: name, Region: d.region, Namespace: awsutil.ToString(association.Namespace), ServiceAccount: awsutil.ToString(association.ServiceAccount), RoleARN: awsutil.ToString(detail.Association.RoleArn)})
 				}
 			}
 		}

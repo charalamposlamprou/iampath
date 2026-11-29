@@ -11,7 +11,7 @@ import (
 // Never store AWS access keys, secret keys, or tokens in configuration.
 type Config struct {
 	AWSProfile  string   `mapstructure:"aws_profile"`
-	AWSRegion   string   `mapstructure:"aws_region"`
+	AWSRegions  []string `mapstructure:"aws_region"` // one or more regions; IAM is global, the rest is scanned per region
 	Kubeconfig  string   `mapstructure:"kubeconfig"`
 	KubeContext string   `mapstructure:"kube_context"`
 	Namespaces  []string `mapstructure:"namespaces"`
@@ -34,7 +34,7 @@ func Default() Config {
 func Load(configFile string) (Config, error) {
 	v := viper.New()
 	v.SetDefault("aws_profile", "")
-	v.SetDefault("aws_region", "")
+	v.SetDefault("aws_region", []string{})
 	v.SetDefault("kubeconfig", "")
 	v.SetDefault("kube_context", "")
 	v.SetDefault("namespaces", []string{})
@@ -58,5 +58,23 @@ func Load(configFile string) (Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return Config{}, fmt.Errorf("unmarshal config: %w", err)
 	}
+	cfg.AWSRegions = NormalizeRegions(cfg.AWSRegions)
 	return cfg, nil
+}
+
+// NormalizeRegions splits comma-separated entries, trims spaces, and drops blanks and duplicates,
+// keeping the first-seen order.
+func NormalizeRegions(in []string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, entry := range in {
+		for _, r := range strings.Split(entry, ",") {
+			r = strings.TrimSpace(r)
+			if r != "" && !seen[r] {
+				seen[r] = true
+				out = append(out, r)
+			}
+		}
+	}
+	return out
 }
