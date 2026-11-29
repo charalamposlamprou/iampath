@@ -109,4 +109,4 @@ The emulator enforces SigV4 with per-run credentials and serves HTTPS with its o
 - **Milestone 2 (Done)**: Live Kubernetes discovery (`client-go`) & RBAC lateral escalation paths.
 - **Milestone 3 (Done)**: Live AWS IAM/EKS/resource metadata discovery via the standard credential chain, with graceful warnings for secondary API permissions.
 - **Milestone 4 (Done)**: Multi-hop `sts:AssumeRole` role chaining, IAM privilege escalation rules, resource-policy evaluation.
-- **Milestone 5**: Interactive React + TypeScript + Cytoscape.js dashboard, Docker, and optional Terraform test lab.
+- **Milestone 5 (In progress)**: Interactive dashboard (done), Terraform test lab in a real AWS account (done, see [test/lab](test/lab/README.md)), Docker image.
