@@ -4,7 +4,7 @@ VERSION ?= dev
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 LDFLAGS := -s -w -X github.com/iampath/iampath/cmd/iampath/cli.Version=$(VERSION) -X github.com/iampath/iampath/cmd/iampath/cli.Commit=$(COMMIT)
 
-.PHONY: all build test test-race vet fmt lint clean
+.PHONY: all build test test-race test-integration emulator-up emulator-down vet fmt lint clean
 
 all: fmt vet test-race build
 
@@ -17,6 +17,16 @@ test:
 
 test-race:
 	go test -race -cover ./...
+
+emulator-up:
+	@mkdir -p $(HOME)/.aws/emulator
+	docker compose -f docker-compose.emulator.yml up -d --build
+
+emulator-down:
+	docker compose -f docker-compose.emulator.yml down
+
+test-integration:
+	./test/emulator/run-integration.sh
 
 vet:
 	go vet ./...

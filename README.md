@@ -69,14 +69,15 @@ go run ./cmd/iampath dashboard --fixture test/fixtures/eks-irsa-and-pod-identity
 
 ### AWS Emulator Integration Test
 
-Run the live discovery integration test against LocalStack (or another compatible AWS emulator):
+Run the live discovery integration test against [AWS Emulator](https://github.com/aws/aws-emulator), AWS's local emulator of the AWS APIs. Upstream publishes no prebuilt image, so `make emulator-up` builds one from `test/emulator/Dockerfile` (x86_64 or arm64) and starts it on `https://127.0.0.1:9297`:
 
 ```bash
-docker compose -f docker-compose.emulator.yml up -d
-AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
-IAMPATH_AWS_EMULATOR_ENDPOINT=http://localhost:4566 \
-go test -tags=integration ./internal/aws
+make emulator-up        # build and start the emulator (telemetry off, loopback only)
+make test-integration   # point the AWS SDK at the emulator and run go test -tags=integration
+make emulator-down
 ```
+
+The emulator enforces SigV4 with per-run credentials and serves HTTPS with its own CA. It writes both to `~/.aws/emulator/9297/`, and `test/emulator/run-integration.sh` wires them up through `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE`, and `AWS_CA_BUNDLE`. The script also clears any real AWS credentials from the environment, and the test refuses to create resources unless the caller is the emulator account `000000000000`.
 
 ## Security Principles
 
