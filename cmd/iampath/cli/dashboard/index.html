@@ -1,1 +1,63 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>IAMPath Dashboard</title><link rel="stylesheet" href="/style.css"></head><body><header><div><span class="eyebrow">ATTACK-PATH EXPLORER</span><h1>IAMPath</h1></div><div id="stats"></div></header><main><section class="panel graph"><div class="section-title"><h2>Identity graph</h2><span id="graph-status">Drag to pan · scroll to zoom</span></div><div class="toolbar"><input id="node-search" type="search" placeholder="Find a workload, role, or resource"><button id="reset-graph">Reset view</button></div><svg id="topology" viewBox="0 0 1000 560" role="img" aria-label="Attack path graph"><g id="canvas"></g></svg><div id="legend"></div></section><aside><section class="panel"><div class="section-title"><h2>Findings</h2><select id="severity"><option value="">All severities</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option><option>INFO</option></select></div><div id="findings"></div></section><section class="panel"><h2>Node detail</h2><div id="details">Select a graph node or finding.</div></section></aside></main><script src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>IAMPath</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>IAMPath</h1>
+      <dl id="scope" class="scope"></dl>
+    </div>
+    <div id="severity-summary" class="severity-summary" role="group" aria-label="Findings by severity"></div>
+    <button id="theme-toggle" class="quiet" type="button">Dark theme</button>
+  </header>
+
+  <div class="layout">
+    <nav class="rail" aria-label="Findings">
+      <div class="rail-head">
+        <h2>Findings <span id="finding-count" class="count"></span></h2>
+        <input id="finding-search" type="search" placeholder="Filter findings (press /)" aria-label="Filter findings by workload, resource, or rule">
+      </div>
+      <ol id="finding-list" class="finding-list"></ol>
+    </nav>
+
+    <main class="workspace">
+      <section class="graph-panel" aria-label="Identity graph">
+        <div class="graph-tools">
+          <p id="graph-caption" class="graph-caption"></p>
+          <label class="toggle"><input id="show-policies" type="checkbox"> Show IAM policies</label>
+          <button id="fit-graph" class="quiet" type="button">Fit to view</button>
+          <button id="clear-focus" class="quiet" type="button">Show everything</button>
+        </div>
+        <svg id="graph" class="graph" role="group" aria-label="Attack-path graph. Click a node or connection to inspect it." tabindex="0">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+              <path class="arrow" d="M0 0 L10 5 L0 10 z"/>
+            </marker>
+            <marker id="arrow-route" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse">
+              <path class="arrow-route" d="M0 0 L10 5 L0 10 z"/>
+            </marker>
+          </defs>
+          <g id="viewport"></g>
+        </svg>
+        <ul class="legend" aria-label="Legend">
+          <li><span class="swatch k8s"></span>Kubernetes</li>
+          <li><span class="swatch aws"></span>AWS identity</li>
+          <li><span class="swatch target"></span>Sensitive resource</li>
+          <li><span class="line observed"></span>Observed in configuration</li>
+          <li><span class="line inferred"></span>Inferred by IAMPath</li>
+          <li><span class="line route"></span>Selected attack path</li>
+        </ul>
+      </section>
+
+      <section id="inspector" class="inspector" aria-live="polite"></section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
