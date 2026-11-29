@@ -3,6 +3,8 @@ services:
     build:
       context: test/emulator
     image: iampath/aws-emulator:local
+    # Run as the host user so the files the emulator writes to the shared directory are readable on Linux.
+    user: "${EMULATOR_UID:-1000}:${EMULATOR_GID:-1000}"
     command: ["-p", "9297"]
     ports:
       # Bind to loopback only so the emulator is not exposed to the network.

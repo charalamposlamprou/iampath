@@ -45,3 +45,31 @@ jobs:
         uses: golangci/golangci-lint-action@v7
         with:
           version: v2.1.6
+
+  integration:
+    name: AWS Emulator Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and start AWS Emulator
+        run: make emulator-up
+
+      - name: Run integration tests
+        run: make test-integration
+
+      - name: Show emulator logs
+        if: failure()
+        run: docker compose -f docker-compose.emulator.yml logs --no-color
+
+      - name: Stop AWS Emulator
+        if: always()
+        run: make emulator-down

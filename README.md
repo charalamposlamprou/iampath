@@ -91,6 +91,8 @@ make test-integration   # point the AWS SDK at the emulator and run go test -tag
 make emulator-down
 ```
 
+CI runs the same steps in the `AWS Emulator Integration` job on every pull request.
+
 The emulator enforces SigV4 with per-run credentials and serves HTTPS with its own CA. It writes both to `~/.aws/emulator/9297/`, and `test/emulator/run-integration.sh` wires them up through `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE`, and `AWS_CA_BUNDLE`. The script also clears any real AWS credentials from the environment, and the test refuses to create resources unless the caller is the emulator account `000000000000`.
 
 ## Security Principles
