@@ -46,7 +46,7 @@ func newScanCmd(root *rootOptions) *cobra.Command {
 		Use:   "aws",
 		Short: "Discover AWS IAM and EKS identity metadata (read-only)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			disc, err := awsdiscovery.NewDiscoverer(cmd.Context(), awsdiscovery.DiscoverOptions{Profile: root.cfg.AWSProfile, Region: root.cfg.AWSRegion}, root.logger)
+			disc, err := awsdiscovery.NewDiscoverer(cmd.Context(), awsdiscovery.DiscoverOptions{Profile: root.cfg.AWSProfile, Regions: root.cfg.AWSRegions}, root.logger)
 			if err != nil {
 				return err
 			}
@@ -63,20 +63,19 @@ func newScanCmd(root *rootOptions) *cobra.Command {
 	}
 	awsCmd.Flags().StringVar(&saveSnapshotPath, "save-snapshot", "", "Save discovered AWS snapshot to JSON file")
 
-	var kubeContext string
 	var clusterName string
 	kubeCmd := &cobra.Command{
 		Use:   "kubernetes",
 		Short: "Discover Kubernetes workloads, ServiceAccounts, and RBAC (read-only)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root.logger.Info("starting read-only Kubernetes discovery", "kubeconfig", root.cfg.Kubeconfig)
-			disc, err := kubernetes.NewDiscovererFromConfig(root.cfg.Kubeconfig, kubeContext, root.logger)
+			disc, err := kubernetes.NewDiscovererFromConfig(root.cfg.Kubeconfig, root.cfg.KubeContext, root.logger)
 			if err != nil {
 				return err
 			}
 			kres, err := disc.Discover(cmd.Context(), kubernetes.DiscoverOptions{
 				Kubeconfig:  root.cfg.Kubeconfig,
-				Context:     kubeContext,
+				Context:     root.cfg.KubeContext,
 				Namespaces:  root.cfg.Namespaces,
 				ClusterName: clusterName,
 			})
@@ -122,7 +121,6 @@ func newScanCmd(root *rootOptions) *cobra.Command {
 			return output.RenderReport(cmd.OutOrStdout(), report, root.cfg.Output)
 		},
 	}
-	kubeCmd.Flags().StringVar(&kubeContext, "kube-context", "", "Kubeconfig context name override")
 	kubeCmd.Flags().StringVar(&clusterName, "cluster-name", "", "Cluster name override")
 	kubeCmd.Flags().StringVar(&saveSnapshotPath, "save-snapshot", "", "Save discovered Kubernetes snapshot to JSON file")
 
@@ -146,7 +144,7 @@ func runLiveAllScan(cmd *cobra.Command, root *rootOptions, saveSnapshotPath stri
 	if err != nil {
 		return err
 	}
-	awsDisc, err := awsdiscovery.NewDiscoverer(cmd.Context(), awsdiscovery.DiscoverOptions{Profile: root.cfg.AWSProfile, Region: root.cfg.AWSRegion}, root.logger)
+	awsDisc, err := awsdiscovery.NewDiscoverer(cmd.Context(), awsdiscovery.DiscoverOptions{Profile: root.cfg.AWSProfile, Regions: root.cfg.AWSRegions}, root.logger)
 	if err != nil {
 		return err
 	}

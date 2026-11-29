@@ -43,6 +43,8 @@ type Discoverer interface {
 type ClientDiscoverer struct {
 	client      k8s.Interface
 	clusterName string
+	region      string // from an EKS cluster ARN in the kubeconfig context, when present
+	accountID   string
 	logger      *slog.Logger
 }
 
@@ -60,7 +62,7 @@ func NewClientDiscoverer(client k8s.Interface, clusterName string, logger *slog.
 
 // NewDiscovererFromConfig creates a read-only ClientDiscoverer using kubeconfig or in-cluster configuration.
 func NewDiscovererFromConfig(kubeconfigPath, contextName string, logger *slog.Logger) (*ClientDiscoverer, error) {
-	restCfg, clusterName, err := loadRESTConfig(kubeconfigPath, contextName)
+	restCfg, clusterRef, err := loadRESTConfig(kubeconfigPath, contextName)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +70,19 @@ func NewDiscovererFromConfig(kubeconfigPath, contextName string, logger *slog.Lo
 	if err != nil {
 		return nil, fmt.Errorf("create kubernetes client: %w", err)
 	}
-	return NewClientDiscoverer(client, clusterName, logger), nil
+	d := NewClientDiscoverer(client, shortClusterName(clusterRef), logger)
+	d.region, d.accountID = eksRegionAndAccount(clusterRef)
+	return d, nil
+}
+
+// eksRegionAndAccount extracts region and account from an EKS cluster ARN
+// (arn:aws:eks:<region>:<account>:cluster/<name>), as written by aws eks update-kubeconfig.
+func eksRegionAndAccount(clusterRef string) (region, account string) {
+	parts := strings.SplitN(clusterRef, ":", 6)
+	if len(parts) == 6 && parts[0] == "arn" && parts[2] == "eks" && strings.HasPrefix(parts[5], "cluster/") {
+		return parts[3], parts[4]
+	}
+	return "", ""
 }
 
 func loadRESTConfig(kubeconfigPath, contextName string) (*rest.Config, string, error) {
@@ -101,14 +115,14 @@ func loadRESTConfig(kubeconfigPath, contextName string) (*rest.Config, string, e
 	if ctxName == "" {
 		ctxName = rawCfg.CurrentContext
 	}
-	clusterName := ctxName
+	clusterRef := ctxName
 	if ctxObj, ok := rawCfg.Contexts[ctxName]; ok && ctxObj.Cluster != "" {
-		clusterName = shortClusterName(ctxObj.Cluster)
+		clusterRef = ctxObj.Cluster
 	}
-	if clusterName == "" {
-		clusterName = "default"
+	if clusterRef == "" {
+		clusterRef = "default"
 	}
-	return restCfg, clusterName, nil
+	return restCfg, clusterRef, nil
 }
 
 // Discover performs strictly read-only collection of Namespaces, Workloads, ServiceAccounts, and RBAC.
@@ -131,6 +145,8 @@ func (d *ClientDiscoverer) Discover(ctx context.Context, opts DiscoverOptions) (
 
 	snap := models.KubeSnapshot{
 		ClusterName: clusterName,
+		Region:      d.region,
+		AccountID:   d.accountID,
 	}
 	var warnings []models.AnalysisWarning
 

@@ -152,6 +152,10 @@ func (c *DefaultCorrelator) Correlate(ctx context.Context, env *models.Environme
 		if env.Kubernetes.ClusterName != "" && assoc.ClusterName != "" && assoc.ClusterName != env.Kubernetes.ClusterName {
 			continue
 		}
+		// Cluster names are only unique per region, so a same-named cluster elsewhere is a different cluster.
+		if !sameRegion(env.Kubernetes.Region, assoc.Region) {
+			continue
+		}
 		sa, ok := saIndex[saKey(assoc.Namespace, assoc.ServiceAccount)]
 		if !ok {
 			sa = models.ServiceAccount{
@@ -423,7 +427,7 @@ func resolveClusterOIDC(env *models.EnvironmentSnapshot) string {
 		return env.Kubernetes.OIDCIssuerURL
 	}
 	for _, cl := range env.AWS.EKSClusters {
-		if cl.Name == env.Kubernetes.ClusterName && cl.OIDCIssuerURL != "" {
+		if cl.Name == env.Kubernetes.ClusterName && sameRegion(env.Kubernetes.Region, cl.Region) && cl.OIDCIssuerURL != "" {
 			return cl.OIDCIssuerURL
 		}
 	}
@@ -431,6 +435,11 @@ func resolveClusterOIDC(env *models.EnvironmentSnapshot) string {
 		return env.AWS.EKSClusters[0].OIDCIssuerURL
 	}
 	return ""
+}
+
+// sameRegion treats an unknown region on either side as a match, so older snapshots still correlate.
+func sameRegion(a, b string) bool {
+	return a == "" || b == "" || a == b
 }
 
 func normalizeOIDCURL(raw string) string {

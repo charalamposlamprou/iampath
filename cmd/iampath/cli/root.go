@@ -9,17 +9,18 @@ import (
 )
 
 type rootOptions struct {
-	configFile string
-	output     string
-	logLevel   string
-	logFormat  string
-	awsProfile string
-	awsRegion  string
-	kubeconfig string
-	namespaces []string
-	severity   string
-	cfg        config.Config
-	logger     *slog.Logger
+	configFile  string
+	output      string
+	logLevel    string
+	logFormat   string
+	awsProfile  string
+	awsRegions  []string
+	kubeconfig  string
+	kubeContext string
+	namespaces  []string
+	severity    string
+	cfg         config.Config
+	logger      *slog.Logger
 }
 
 // NewRootCmd builds the root iampath CLI command tree.
@@ -50,8 +51,9 @@ func NewRootCmd() *cobra.Command {
 	pf.StringVar(&opts.logLevel, "log-level", "info", "Log level (debug|info|warn|error)")
 	pf.StringVar(&opts.logFormat, "log-format", "text", "Log format (text|json)")
 	pf.StringVar(&opts.awsProfile, "aws-profile", "", "AWS profile name (standard credential chain)")
-	pf.StringVar(&opts.awsRegion, "aws-region", "", "AWS region")
+	pf.StringSliceVar(&opts.awsRegions, "aws-region", nil, "AWS region(s) to scan (repeatable or comma-separated); IAM is global")
 	pf.StringVar(&opts.kubeconfig, "kubeconfig", "", "Path to kubeconfig file")
+	pf.StringVar(&opts.kubeContext, "kube-context", "", "Kubeconfig context to scan (defaults to the current context)")
 	pf.StringSliceVarP(&opts.namespaces, "namespace", "n", nil, "Filter Kubernetes namespaces (repeatable or comma-separated)")
 	pf.StringVar(&opts.severity, "severity", "", "Minimum finding severity (CRITICAL|HIGH|MEDIUM|LOW|INFO)")
 
@@ -81,10 +83,13 @@ func applyOverrides(cmd *cobra.Command, opts *rootOptions, cfg *config.Config) {
 		cfg.AWSProfile = opts.awsProfile
 	}
 	if pf.Changed("aws-region") {
-		cfg.AWSRegion = opts.awsRegion
+		cfg.AWSRegions = config.NormalizeRegions(opts.awsRegions)
 	}
 	if pf.Changed("kubeconfig") {
 		cfg.Kubeconfig = opts.kubeconfig
+	}
+	if pf.Changed("kube-context") {
+		cfg.KubeContext = opts.kubeContext
 	}
 	if pf.Changed("namespace") {
 		cfg.Namespaces = opts.namespaces

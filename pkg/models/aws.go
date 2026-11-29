@@ -32,6 +32,7 @@ type EKSCluster struct {
 type PodIdentityAssociation struct {
 	AssociationID  string `json:"associationId"`
 	ClusterName    string `json:"clusterName"`
+	Region         string `json:"region,omitempty"`
 	Namespace      string `json:"namespace"`
 	ServiceAccount string `json:"serviceAccount"`
 	RoleARN        string `json:"roleArn"`
