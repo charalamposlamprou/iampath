@@ -86,17 +86,7 @@ func evaluateRoleChain(src, dst models.IAMRole, policyIndex map[string]models.IA
 	case identity.Allowed:
 		statuses = append(statuses, identity.Status)
 		conditions = append(conditions, identity.Conditions...)
-		for _, m := range identity.AllowingMatches {
-			label := m.PolicyName
-			if m.PolicyARN != "" {
-				label = m.PolicyARN
-			}
-			evidence = append(evidence, models.Evidence{
-				Source:  "IAMPolicy Statement",
-				Subject: label,
-				Detail:  fmt.Sprintf("Allow %s on %s", strings.Join(m.Actions, ","), strings.Join(m.Resources, ",")),
-			})
-		}
+		evidence = append(evidence, allowEvidence(identity)...)
 		explanation = fmt.Sprintf("IAM Role %s can assume IAM Role %s: its identity policy allows %s and the target trust policy admits %s", src.Name, dst.Name, assumeRoleAction, trust.principal)
 	case trust.direct && srcAcct != "" && srcAcct == arnAccount(dst.ARN):
 		// Same-account trust naming the role is sufficient on its own, but a permissions boundary still caps it.

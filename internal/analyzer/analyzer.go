@@ -65,6 +65,11 @@ func (a *DefaultAnalyzer) Analyze(
 	// Rule 001 & 002: Attack-path findings from workloads to AWS resources / wildcards.
 	for _, p := range paths {
 		if p.EndNode.Type == models.NodeWildcardResource {
+			// Rule 006: escalation to full account access.
+			if p.Edges[len(p.Edges)-1].Type == models.EdgeCanEscalateTo {
+				addFinding(buildEscalationFinding(g, p))
+				continue
+			}
 			addFinding(buildWildcardFinding(g, p))
 			continue
 		}
@@ -155,6 +160,10 @@ func buildSensitiveResourceFinding(g *models.Graph, p graph.AttackPath) (models.
 	if pathHasEdgeType(p, models.EdgeCanPivotTo) {
 		lim = append(lim, "Path includes an inferred Kubernetes RBAC lateral pivot between ServiceAccounts; actual exploitability depends on cluster RBAC and Pod Security configuration.")
 	}
+	escalations := pathEdgesOfType(p, models.EdgeCanEscalateTo)
+	for _, e := range escalations {
+		lim = append(lim, fmt.Sprintf("Path includes inferred privilege escalation %s -> %s via [%s]; IAMPath models well-known techniques and does not prove the calls would succeed under SCPs or runtime conditions.", e.Source, e.Target, strings.Join(e.Actions, ", ")))
+	}
 	chainHops := roleChainHops(g, p)
 	if chainHops > 0 {
 		lim = append(lim, fmt.Sprintf("Path includes %d inferred IAM role-chaining hop(s) via sts:AssumeRole; SCPs, session policies, and role-chaining session limits are not evaluated.", chainHops))
@@ -169,11 +178,17 @@ func buildSensitiveResourceFinding(g *models.Graph, p graph.AttackPath) (models.
 	if pathHasEdgeType(p, models.EdgeCanPivotTo) {
 		explanation = fmt.Sprintf("Workload %s can pivot laterally via Kubernetes RBAC to another ServiceAccount with validated AWS trust, granting effective role-level access (%s) to %s.", p.StartNode.Label, effectiveStatus, p.EndNode.Label)
 	}
+	if len(escalations) > 0 {
+		explanation += fmt.Sprintf(" The path relies on %d IAM privilege escalation step(s): %s.", len(escalations), escalations[0].Explanation)
+	}
 	if chainHops > 0 {
 		explanation += fmt.Sprintf(" Access is reached by chaining sts:AssumeRole through %d additional IAM role(s), so the workload's own role does not need any direct permission on the target.", chainHops)
 	}
 
 	rem := remediationForResource(p.StartNode.Label, p.EndNode, accessEdge.Actions)
+	if len(escalations) > 0 {
+		rem.Steps = append(escalationRemediationSteps(escalations), rem.Steps...)
+	}
 	if chainHops > 0 {
 		rem.Steps = append([]string{
 			"Break the sts:AssumeRole chain: remove sts:AssumeRole grants the workload role does not need, and scope any remaining grants to exact role ARNs.",
@@ -240,6 +255,94 @@ func buildWildcardFinding(g *models.Graph, p graph.AttackPath) models.Finding {
 			},
 		},
 	}
+}
+
+func buildEscalationFinding(g *models.Graph, p graph.AttackPath) models.Finding {
+	esc := p.Edges[len(p.Edges)-1]
+	effectiveStatus := effectivePathStatus(p)
+	sev := models.SeverityCritical
+	if effectiveStatus != models.AccessEffectivePotential {
+		sev = models.SeverityHigh
+	}
+	roleLabel := esc.Source
+	if n, ok := g.Nodes[esc.Source]; ok {
+		roleLabel = n.Label
+	}
+
+	lim := append([]string(nil), defaultLimitations...)
+	lim = append(lim, "IAMPath models well-known IAM privilege-escalation techniques; SCPs, session policies, and runtime conditions can still block the IAM calls.")
+	if len(esc.Conditions) > 0 {
+		lim = append(lim, fmt.Sprintf("Escalation is constrained by conditions: %s", strings.Join(esc.Conditions, "; ")))
+	}
+	if pathHasEdgeType(p, models.EdgeCanPivotTo) {
+		lim = append(lim, "Path includes an inferred Kubernetes RBAC lateral pivot between ServiceAccounts; actual exploitability depends on cluster RBAC and Pod Security configuration.")
+	}
+
+	return models.Finding{
+		ID:           findingID("IAMPATH-006", p.StartNode.ID, p.EndNode.ID),
+		RuleID:       "IAMPATH-006",
+		Title:        fmt.Sprintf("Workload %s can escalate to full AWS account access", p.StartNode.Label),
+		Severity:     sev,
+		AccessStatus: effectiveStatus,
+		Description:  fmt.Sprintf("Through IAM Role %s, %s can use [%s] to grant itself any permission in the account.", roleLabel, p.StartNode.Label, strings.Join(esc.Actions, ", ")),
+		AffectedResource: models.NodeRef{
+			ID:   esc.Source,
+			Type: models.NodeIAMRole,
+			Name: roleLabel,
+		},
+		AttackPath:  toPathSteps(g, p),
+		Evidence:    collectPathEvidence(p),
+		Explanation: esc.Explanation + ". Anyone who compromises this workload can make that role an administrator.",
+		Limitations: lim,
+		Remediation: models.Remediation{
+			Summary: fmt.Sprintf("Remove %s's ability to change its own permissions.", roleLabel),
+			Steps:   escalationRemediationSteps([]*models.Edge{esc}),
+		},
+	}
+}
+
+// escalationRemediationSteps returns fix steps for the IAM actions used by escalation edges.
+func escalationRemediationSteps(edges []*models.Edge) []string {
+	var steps []string
+	seen := make(map[string]bool)
+	add := func(s string) {
+		if !seen[s] {
+			seen[s] = true
+			steps = append(steps, s)
+		}
+	}
+	for _, e := range edges {
+		for _, a := range e.Actions {
+			switch strings.ToLower(a) {
+			case "iam:putrolepolicy", "iam:attachrolepolicy", "iam:createpolicyversion":
+				add(fmt.Sprintf("Remove %s from %s, or scope its Resource so it can never match the role itself or roles it can assume.", a, shortRoleName(e.Source)))
+			case "iam:updateassumerolepolicy":
+				add(fmt.Sprintf("Remove iam:UpdateAssumeRolePolicy from %s; workloads should not edit trust policies at runtime.", shortRoleName(e.Source)))
+			case "iam:passrole":
+				add(fmt.Sprintf("Scope iam:PassRole on %s to the exact roles it must pass, and add an iam:PassedToService condition.", shortRoleName(e.Source)))
+			}
+		}
+	}
+	add("Attach a permissions boundary to workload roles that denies IAM write actions (iam:Put*, iam:Attach*, iam:Create*, iam:Update*, iam:PassRole) except where explicitly needed.")
+	add("Add a Service Control Policy denying IAM write actions for workload roles across the organization.")
+	return steps
+}
+
+func shortRoleName(arn string) string {
+	if i := strings.LastIndex(arn, "/"); i >= 0 {
+		return arn[i+1:]
+	}
+	return arn
+}
+
+func pathEdgesOfType(p graph.AttackPath, t models.EdgeType) []*models.Edge {
+	var out []*models.Edge
+	for _, e := range p.Edges {
+		if e.Type == t {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func buildWildcardActionOnConcreteFinding(g *models.Graph, p graph.AttackPath) models.Finding {

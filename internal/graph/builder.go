@@ -183,6 +183,28 @@ func (b *DefaultBuilder) Build(
 		})
 	}
 
+	// 4c. Add inferred CAN_ESCALATE_TO edges for IAM privilege escalation.
+	for _, esc := range corr.Escalations {
+		targetID := wildcardNodeID(env.AWS.AccountID)
+		if esc.TargetRole != nil {
+			targetID = esc.TargetRole.ARN
+		} else {
+			addWildcardNode(g, env.AWS.AccountID)
+		}
+		g.AddEdge(&models.Edge{
+			ID:           edgeID(esc.SourceRole.ARN, models.EdgeCanEscalateTo, targetID+"|"+string(esc.Technique)),
+			Source:       esc.SourceRole.ARN,
+			Target:       targetID,
+			Type:         models.EdgeCanEscalateTo,
+			Provenance:   models.ProvenanceInferred,
+			AccessStatus: esc.AccessStatus,
+			Actions:      esc.Actions,
+			Conditions:   esc.Conditions,
+			Explanation:  esc.Explanation,
+			Evidence:     esc.Evidence,
+		})
+	}
+
 	// 5. Add AWSResource nodes and ENCRYPTED_BY edges where metadata exists.
 	for _, res := range env.AWS.Resources {
 		g.AddNode(&models.Node{
@@ -264,13 +286,7 @@ func (b *DefaultBuilder) Build(
 		for _, grant := range grants {
 			targetID := grant.ResourceARN
 			if grant.IsWildcard {
-				targetID = wildcardNodeID(env.AWS.AccountID)
-				g.AddNode(&models.Node{
-					ID:       targetID,
-					Type:     models.NodeWildcardResource,
-					Label:    "All AWS Resources (*)",
-					Platform: "aws",
-				})
+				targetID = addWildcardNode(g, env.AWS.AccountID)
 			}
 
 			g.AddEdge(&models.Edge{
@@ -330,6 +346,17 @@ func rbacRoleNodeID(cluster string, r models.RBACRole) string {
 		return fmt.Sprintf("k8s:%s:ns/%s:%s/%s", cluster, r.Namespace, strings.ToLower(r.Kind), r.Name)
 	}
 	return fmt.Sprintf("k8s:%s:%s/%s", cluster, strings.ToLower(r.Kind), r.Name)
+}
+
+func addWildcardNode(g *models.Graph, accountID string) string {
+	id := wildcardNodeID(accountID)
+	g.AddNode(&models.Node{
+		ID:       id,
+		Type:     models.NodeWildcardResource,
+		Label:    "All AWS Resources (*)",
+		Platform: "aws",
+	})
+	return id
 }
 
 func wildcardNodeID(accountID string) string {

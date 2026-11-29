@@ -29,6 +29,9 @@ const (
 	EdgeGrantsAccess EdgeType = "GRANTS_ACCESS"
 	EdgeCanAccess    EdgeType = "CAN_ACCESS"
 	EdgeEncryptedBy  EdgeType = "ENCRYPTED_BY"
+	// EdgeCanEscalateTo links an IAM role to a role whose permissions it can obtain, or to the
+	// account-wide wildcard node when it can grant itself any permission.
+	EdgeCanEscalateTo EdgeType = "CAN_ESCALATE_TO"
 )
 
 // Provenance distinguishes directly observed configuration facts from analyzer inferences.

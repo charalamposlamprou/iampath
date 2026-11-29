@@ -1,0 +1,230 @@
+{
+  "schemaVersion": "v1alpha1",
+  "collectedAt": "2026-11-29T10:00:00Z",
+  "source": "fixture",
+  "aws": {
+    "accountId": "123456789012",
+    "partition": "aws",
+    "regions": ["us-east-1"],
+    "eksClusters": [
+      {
+        "arn": "arn:aws:eks:us-east-1:123456789012:cluster/prod-eks",
+        "name": "prod-eks",
+        "region": "us-east-1",
+        "oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+      }
+    ],
+    "oidcProviders": [
+      {
+        "arn": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+        "url": "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+      }
+    ],
+    "iamRoles": [
+      {
+        "arn": "arn:aws:iam::123456789012:role/ci-role",
+        "name": "ci-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E" },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:aud": "sts.amazonaws.com",
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:sub": "system:serviceaccount:build:ci-sa"
+                }
+              }
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "deploy-functions",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "PassFunctionRole",
+                  "Effect": "Allow",
+                  "Action": "iam:PassRole",
+                  "Resource": "arn:aws:iam::123456789012:role/lambda-admin-role"
+                },
+                {
+                  "Sid": "ManageFunctions",
+                  "Effect": "Allow",
+                  "Action": ["lambda:CreateFunction", "lambda:InvokeFunction", "lambda:UpdateFunctionCode"],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/lambda-admin-role",
+        "name": "lambda-admin-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "Service": "lambda.amazonaws.com" },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "read-payments-secret",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-*"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/reports-role",
+        "name": "reports-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E" },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:aud": "sts.amazonaws.com",
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:sub": "system:serviceaccount:analytics:reports-sa"
+                }
+              }
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "manage-report-policies",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "EditReportRolePolicies",
+                  "Effect": "Allow",
+                  "Action": ["iam:PutRolePolicy", "iam:GetRolePolicy"],
+                  "Resource": "arn:aws:iam::123456789012:role/reports-*"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/web-role",
+        "name": "web-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E" },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:aud": "sts.amazonaws.com",
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:sub": "system:serviceaccount:prod:web-sa"
+                }
+              }
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "leftover-passrole",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "iam:PassRole",
+                  "Resource": "arn:aws:iam::123456789012:role/lambda-admin-role"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "resources": [
+      {
+        "arn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-AbCdEf",
+        "type": "SecretsManagerSecret",
+        "name": "prod/payments/db",
+        "region": "us-east-1"
+      }
+    ]
+  },
+  "kubernetes": {
+    "clusterName": "prod-eks",
+    "region": "us-east-1",
+    "accountId": "123456789012",
+    "oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+    "namespaces": [{ "name": "build" }, { "name": "analytics" }, { "name": "prod" }],
+    "workloads": [
+      {
+        "id": "k8s:prod-eks:ns/build:deployment/ci-runner",
+        "kind": "Deployment",
+        "namespace": "build",
+        "name": "ci-runner",
+        "serviceAccountName": "ci-sa"
+      },
+      {
+        "id": "k8s:prod-eks:ns/analytics:deployment/report-builder",
+        "kind": "Deployment",
+        "namespace": "analytics",
+        "name": "report-builder",
+        "serviceAccountName": "reports-sa"
+      },
+      {
+        "id": "k8s:prod-eks:ns/prod:deployment/web",
+        "kind": "Deployment",
+        "namespace": "prod",
+        "name": "web",
+        "serviceAccountName": "web-sa"
+      }
+    ],
+    "serviceAccounts": [
+      {
+        "id": "k8s:prod-eks:ns/build:sa/ci-sa",
+        "namespace": "build",
+        "name": "ci-sa",
+        "annotations": { "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/ci-role" }
+      },
+      {
+        "id": "k8s:prod-eks:ns/analytics:sa/reports-sa",
+        "namespace": "analytics",
+        "name": "reports-sa",
+        "annotations": { "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/reports-role" }
+      },
+      {
+        "id": "k8s:prod-eks:ns/prod:sa/web-sa",
+        "namespace": "prod",
+        "name": "web-sa",
+        "annotations": { "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/web-role" }
+      }
+    ]
+  }
+}

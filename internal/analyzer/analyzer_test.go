@@ -424,3 +424,79 @@ func TestAnalyzeMultiHopAssumeRoleChain(t *testing.T) {
 		t.Errorf("expected role-chain remediation first, got %v", chained.Remediation.Steps)
 	}
 }
+
+func TestAnalyzePrivilegeEscalation(t *testing.T) {
+	t.Parallel()
+
+	env, err := snapshot.NewFileStore().Load(context.Background(), "../../test/fixtures/iam-privilege-escalation.json")
+	if err != nil {
+		t.Fatalf("load fixture: %v", err)
+	}
+	corr, err := correlate.NewCorrelator().Correlate(context.Background(), env)
+	if err != nil {
+		t.Fatalf("Correlate failed: %v", err)
+	}
+	g, err := graph.NewBuilder().Build(context.Background(), env, corr)
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	report, err := NewAnalyzer().Analyze(context.Background(), g, env, corr)
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+
+	const (
+		ciRunner  = "k8s:prod-eks:ns/build:deployment/ci-runner"
+		reports   = "k8s:prod-eks:ns/analytics:deployment/report-builder"
+		web       = "k8s:prod-eks:ns/prod:deployment/web"
+		secretARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-AbCdEf"
+	)
+	var passRolePath, selfEdit *models.Finding
+	for i := range report.Findings {
+		f := &report.Findings[i]
+		if len(f.AttackPath) == 0 {
+			continue
+		}
+		start := f.AttackPath[0].FromNodeID
+		switch {
+		case f.RuleID == "IAMPATH-001" && start == ciRunner && f.AffectedResource.ID == secretARN:
+			passRolePath = f
+		case f.RuleID == "IAMPATH-006" && start == reports:
+			selfEdit = f
+		case start == web && (f.RuleID == "IAMPATH-001" || f.RuleID == "IAMPATH-006"):
+			t.Errorf("web-role has iam:PassRole but no Lambda permissions, yet got finding %q", f.Title)
+		}
+	}
+
+	if passRolePath == nil {
+		t.Fatal("expected IAMPATH-001 for ci-runner reaching prod/payments/db by passing lambda-admin-role to Lambda")
+	}
+	wantEdges := []models.EdgeType{models.EdgeRunsAs, models.EdgeAssumesRole, models.EdgeCanEscalateTo, models.EdgeCanAccess}
+	if len(passRolePath.AttackPath) != len(wantEdges) {
+		t.Fatalf("expected %d-hop path, got %+v", len(wantEdges), passRolePath.AttackPath)
+	}
+	for i, want := range wantEdges {
+		if passRolePath.AttackPath[i].EdgeType != want {
+			t.Errorf("hop %d: expected %s, got %s", i, want, passRolePath.AttackPath[i].EdgeType)
+		}
+	}
+	if !strings.Contains(passRolePath.Explanation, "privilege escalation") {
+		t.Errorf("expected explanation to mention privilege escalation, got %q", passRolePath.Explanation)
+	}
+
+	if selfEdit == nil {
+		t.Fatal("expected IAMPATH-006 for report-builder, whose role can add inline policies to itself")
+	}
+	if selfEdit.Severity != models.SeverityCritical {
+		t.Errorf("expected CRITICAL self-escalation, got %s", selfEdit.Severity)
+	}
+	if last := selfEdit.AttackPath[len(selfEdit.AttackPath)-1]; last.EdgeType != models.EdgeCanEscalateTo {
+		t.Errorf("expected path to end with CAN_ESCALATE_TO, got %s", last.EdgeType)
+	}
+	if !strings.Contains(selfEdit.Description, "iam:PutRolePolicy") {
+		t.Errorf("expected description to name iam:PutRolePolicy, got %q", selfEdit.Description)
+	}
+	if len(selfEdit.Remediation.Steps) == 0 {
+		t.Error("expected remediation steps for privilege escalation")
+	}
+}
