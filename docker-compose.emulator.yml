@@ -1,8 +1,18 @@
 services:
-  localstack:
-    image: localstack/localstack:4.8
+  aws-emulator:
+    build:
+      context: test/emulator
+    image: iampath/aws-emulator:local
+    command: ["-p", "9297"]
     ports:
-      - "4566:4566"
+      # Bind to loopback only so the emulator is not exposed to the network.
+      - "127.0.0.1:9297:9297"
     environment:
-      SERVICES: iam,sts,s3,secretsmanager,kms,rds,eks
-      AWS_DEFAULT_REGION: us-east-1
+      # Same HOME inside and outside the container so the generated config paths resolve on the host.
+      HOME: ${HOME}
+      EMULATOR_TELEMETRY: "off"
+    volumes:
+      # The emulator writes per-run credentials, config, and its CA certificate to ~/.aws/emulator/9297/.
+      - ${HOME}/.aws/emulator:${HOME}/.aws/emulator
+    mem_limit: 2g
+    memswap_limit: 2g
