@@ -12,6 +12,7 @@ import (
 	awsutil "github.com/aws/aws-sdk-go-v2/aws"
 	awscfg "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
@@ -65,11 +66,25 @@ func TestDiscoverAgainstAWSEmulator(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = secretsClient.DeleteSecret(context.Background(), &secretsmanager.DeleteSecretInput{SecretId: &secretName, ForceDeleteWithoutRecovery: awsutil.Bool(true)})
 	})
+	roleARN := "arn:aws:iam::" + emulatorAccountID + ":role/" + roleName
+	_, err = secretsClient.PutResourcePolicy(ctx, &secretsmanager.PutResourcePolicyInput{SecretId: &secretName, ResourcePolicy: awsutil.String(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"` + roleARN + `"},"Action":"secretsmanager:GetSecretValue","Resource":"*"}]}`)})
+	if err != nil {
+		t.Fatalf("put secret resource policy: %v", err)
+	}
+	kmsClient := kms.NewFromConfig(cfg)
+	key, err := kmsClient.CreateKey(ctx, &kms.CreateKeyInput{Description: awsutil.String("iampath-emulator-" + suffix)})
+	if err != nil {
+		t.Fatalf("create key: %v", err)
+	}
+	keyARN := awsutil.ToString(key.KeyMetadata.Arn)
+	t.Cleanup(func() {
+		_, _ = kmsClient.ScheduleKeyDeletion(context.Background(), &kms.ScheduleKeyDeletionInput{KeyId: key.KeyMetadata.KeyId, PendingWindowInDays: awsutil.Int32(7)})
+	})
 	discoverer, err := NewDiscoverer(ctx, DiscoverOptions{Region: "us-east-1", EndpointURL: endpoint}, nil)
 	if err != nil {
 		t.Fatalf("new discoverer: %v", err)
 	}
-	snapshot, _, err := discoverer.Discover(ctx)
+	snapshot, warnings, err := discoverer.Discover(ctx)
 	if err != nil {
 		t.Fatalf("discover: %v", err)
 	}
@@ -88,13 +103,31 @@ func TestDiscoverAgainstAWSEmulator(t *testing.T) {
 	if len(role.InlinePolicies) != 1 || role.InlinePolicies[0].Name != policyName {
 		t.Errorf("expected inline policy %s on %s, got %+v", policyName, roleName, role.InlinePolicies)
 	}
-	foundSecret := false
-	for _, res := range snapshot.Resources {
+	var secret, keyRes *models.AWSResource
+	for i := range snapshot.Resources {
+		res := &snapshot.Resources[i]
 		if res.Type == models.ResourceSecretsManagerSecret && res.Name == secretName {
-			foundSecret = true
+			secret = res
+		}
+		if res.Type == models.ResourceKMSKey && res.ARN == keyARN {
+			keyRes = res
 		}
 	}
-	if !foundSecret {
-		t.Errorf("secret %s not discovered among %d resources", secretName, len(snapshot.Resources))
+	if secret == nil {
+		t.Fatalf("secret %s not discovered among %d resources", secretName, len(snapshot.Resources))
+	}
+	if secret.ResourcePolicy == nil || len(secret.ResourcePolicy.Statements) != 1 || secret.ResourcePolicy.Statements[0].Principals["AWS"][0] != roleARN {
+		t.Errorf("expected secret resource policy naming %s, got %+v", roleARN, secret.ResourcePolicy)
+	}
+	if keyRes == nil {
+		t.Fatalf("KMS key %s not discovered", keyARN)
+	}
+	if keyRes.ResourcePolicy == nil || len(keyRes.ResourcePolicy.Statements) == 0 {
+		t.Errorf("expected default key policy on %s, got %+v", keyARN, keyRes.ResourcePolicy)
+	}
+	for _, w := range warnings {
+		if w.Component == "s3.GetBucketPolicy" {
+			t.Errorf("unexpected bucket policy warning: %+v", w)
+		}
 	}
 }

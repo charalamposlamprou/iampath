@@ -1,0 +1,206 @@
+{
+  "schemaVersion": "v1alpha1",
+  "collectedAt": "2026-11-29T11:00:00Z",
+  "source": "fixture",
+  "aws": {
+    "accountId": "123456789012",
+    "partition": "aws",
+    "regions": ["us-east-1"],
+    "eksClusters": [
+      {
+        "arn": "arn:aws:eks:us-east-1:123456789012:cluster/prod-eks",
+        "name": "prod-eks",
+        "region": "us-east-1",
+        "oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+      }
+    ],
+    "oidcProviders": [
+      {
+        "arn": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+        "url": "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E"
+      }
+    ],
+    "iamRoles": [
+      {
+        "arn": "arn:aws:iam::123456789012:role/export-role",
+        "name": "export-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E" },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:aud": "sts.amazonaws.com",
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:sub": "system:serviceaccount:data:export-sa"
+                }
+              }
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "write-logs",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                  "Resource": "arn:aws:logs:us-east-1:123456789012:log-group:/data/export:*"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/payments-role",
+        "name": "payments-role",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E" },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:aud": "sts.amazonaws.com",
+                  "oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E:sub": "system:serviceaccount:prod:payments-sa"
+                }
+              }
+            }
+          ]
+        },
+        "inlinePolicies": [
+          {
+            "name": "payments-secret-and-key",
+            "isInline": true,
+            "document": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "kms:Decrypt",
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "arn": "arn:aws:iam::123456789012:role/key-admin",
+        "name": "key-admin",
+        "assumeRolePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": { "Service": "ec2.amazonaws.com" },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        }
+      }
+    ],
+    "resources": [
+      {
+        "arn": "arn:aws:s3:::prod-exports",
+        "type": "S3Bucket",
+        "name": "prod-exports",
+        "region": "us-east-1",
+        "resourcePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "ExportJobReadWrite",
+              "Effect": "Allow",
+              "Principal": { "AWS": "arn:aws:iam::123456789012:role/export-role" },
+              "Action": ["s3:GetObject", "s3:PutObject"],
+              "Resource": "arn:aws:s3:::prod-exports/*"
+            },
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": ["arn:aws:s3:::prod-exports", "arn:aws:s3:::prod-exports/*"],
+              "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+            }
+          ]
+        }
+      },
+      {
+        "arn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-AbCdEf",
+        "type": "SecretsManagerSecret",
+        "name": "prod/payments/db",
+        "region": "us-east-1"
+      },
+      {
+        "arn": "arn:aws:kms:us-east-1:123456789012:key/aaaa-bbbb-cccc",
+        "type": "KMSKey",
+        "name": "payments-key",
+        "region": "us-east-1",
+        "resourcePolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "KeyAdministrationOnly",
+              "Effect": "Allow",
+              "Principal": { "AWS": "arn:aws:iam::123456789012:role/key-admin" },
+              "Action": "kms:*",
+              "Resource": "*"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "kubernetes": {
+    "clusterName": "prod-eks",
+    "region": "us-east-1",
+    "accountId": "123456789012",
+    "oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B716D3041E",
+    "namespaces": [{ "name": "data" }, { "name": "prod" }],
+    "workloads": [
+      {
+        "id": "k8s:prod-eks:ns/data:cronjob/batch-export",
+        "kind": "CronJob",
+        "namespace": "data",
+        "name": "batch-export",
+        "serviceAccountName": "export-sa"
+      },
+      {
+        "id": "k8s:prod-eks:ns/prod:deployment/payments-api",
+        "kind": "Deployment",
+        "namespace": "prod",
+        "name": "payments-api",
+        "serviceAccountName": "payments-sa"
+      }
+    ],
+    "serviceAccounts": [
+      {
+        "id": "k8s:prod-eks:ns/data:sa/export-sa",
+        "namespace": "data",
+        "name": "export-sa",
+        "annotations": { "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/export-role" }
+      },
+      {
+        "id": "k8s:prod-eks:ns/prod:sa/payments-sa",
+        "namespace": "prod",
+        "name": "payments-sa",
+        "annotations": { "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/payments-role" }
+      }
+    ]
+  }
+}

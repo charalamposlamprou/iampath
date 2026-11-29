@@ -13,6 +13,7 @@ IAMPath supports both offline snapshot analysis and live read-only Kubernetes di
 - **Live Kubernetes discovery** (`internal/kubernetes`) via kubeconfig or in-cluster configuration (Namespaces, Workloads, ServiceAccounts, Roles, ClusterRoles, RoleBindings, ClusterRoleBindings)
 - **Pure-Go IAM policy evaluator** (`internal/policy`) supporting `Allow`/`Explicit Deny` precedence, `PermissionsBoundary` intersection, wildcards, and condition/limitation reporting
 - **Verified identity & RBAC correlation** (`internal/correlate`) for IRSA, EKS Pod Identity, and Kubernetes RBAC lateral pivots (`serviceaccounts/token` create, `secrets` read, `pods/exec`, workload creation)
+- **Resource-policy evaluation** (`internal/policy`): S3 bucket, KMS key, and Secrets Manager policies grant access on their own when they name a role in the same account (still capped by its permissions boundary), cross-account access needs both sides, KMS identity policies only count when the key policy delegates to the account, and S3 object actions are evaluated against object ARNs (`bucket/*`, `bucket/prefix/*`)
 - **IAM privilege escalation** (`internal/correlate`): roles that can rewrite their own permissions (`iam:PutRolePolicy`, `iam:AttachRolePolicy`, `iam:CreatePolicyVersion`), take over another role's trust policy (`iam:UpdateAssumeRolePolicy`), or pass a role to Lambda, EC2, ECS, Glue, or CloudFormation (`iam:PassRole`) become `CAN_ESCALATE_TO` edges; reaching full account access is reported as IAMPATH-006
 - **Multi-hop IAM role chaining** (`internal/correlate`): role-to-role `sts:AssumeRole` hops require the target trust policy to admit the source role, plus an identity-policy Allow unless a same-account trust names the role ARN directly; explicit Deny and permissions boundaries are honored
 - **Attack-graph builder & Cytoscape exporter** (`internal/graph`)
@@ -42,6 +43,9 @@ go run ./cmd/iampath scan all --fixture test/fixtures/iam-role-chain.json
 
 # IAM privilege escalation (PassRole to Lambda, and a role that can edit its own policies)
 go run ./cmd/iampath scan all --fixture test/fixtures/iam-privilege-escalation.json
+
+# Resource policies (a bucket policy granting a role with no S3 permissions; a KMS key policy that ignores IAM)
+go run ./cmd/iampath scan all --fixture test/fixtures/iam-resource-policies.json
 
 # Export the attack graph for Cytoscape.js
 go run ./cmd/iampath graph export \
@@ -95,11 +99,12 @@ The emulator enforces SigV4 with per-run credentials and serves HTTPS with its o
 - Never retrieves or displays secret values (`secretsmanager:GetSecretValue`, `s3:GetObject`, `kms:Decrypt`, or Kubernetes `Secret` payloads).
 - Least-privilege AWS IAM policy is documented in [docs/iam-policy.json](docs/iam-policy.json).
 - Explicitly distinguishes observed facts from inferred attack paths and reports authorization limitations (e.g., SCPs, runtime condition keys).
+- Reads resource policy documents (`s3:GetBucketPolicy`, `kms:GetKeyPolicy`, `secretsmanager:GetResourcePolicy`) but never secret values or object contents.
 
 ## Roadmap
 
 - **Milestone 0 & 1 (Done)**: Project foundation, schemas, offline MVP, policy evaluator, IRSA/Pod Identity correlation, graph builder, CLI.
 - **Milestone 2 (Done)**: Live Kubernetes discovery (`client-go`) & RBAC lateral escalation paths.
 - **Milestone 3 (Done)**: Live AWS IAM/EKS/resource metadata discovery via the standard credential chain, with graceful warnings for secondary API permissions.
-- **Milestone 4 (In progress)**: Multi-hop `sts:AssumeRole` role chaining (done), IAM privilege escalation rules (done), resource-policy evaluation.
+- **Milestone 4 (Done)**: Multi-hop `sts:AssumeRole` role chaining, IAM privilege escalation rules, resource-policy evaluation.
 - **Milestone 5**: Interactive React + TypeScript + Cytoscape.js dashboard, Docker, and optional Terraform test lab.

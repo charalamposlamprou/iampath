@@ -248,11 +248,7 @@ func roleRef(src, target models.IAMRole) string {
 }
 
 func allowedOn(role models.IAMRole, policyIndex map[string]models.IAMPolicy, action, resourceARN string) (policy.RoleAccessResult, bool) {
-	var res *models.AWSResource
-	if resourceARN != "" {
-		res = &models.AWSResource{ARN: resourceARN}
-	}
-	r := policy.EvaluateRoleAction(role, policyIndex, action, res)
+	r := policy.EvaluateIdentityAction(role, policyIndex, action, resourceARN)
 	return r, r.Allowed
 }
 

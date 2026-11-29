@@ -38,4 +38,5 @@ IAMPath is a read-only security analysis tool that maps potential attack paths f
 
 - All discovery operations are strictly read-only (`docs/iam-policy.json`).
 - Data-plane secret/object reads (`secretsmanager:GetSecretValue`, `s3:GetObject`, `kms:Decrypt`, Kubernetes `secrets` resources) are never requested or displayed.
+- Resource policies (S3 bucket, KMS key, Secrets Manager) are evaluated alongside identity policies following AWS evaluation logic; the resource policy *document* is read, never the data it protects.
 - ServiceAccount IRSA annotations are never trusted blindly; IAMPath validates cluster OIDC issuer registration and IAM role trust conditions (`sub`, `aud`, `Explicit Deny`).

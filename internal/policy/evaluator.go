@@ -17,6 +17,8 @@ type StatementMatch struct {
 	Actions    []string
 	Resources  []string
 	Conditions []string
+	// FromResourcePolicy is true when the statement comes from the resource's own policy.
+	FromResourcePolicy bool
 }
 
 // RoleAccessResult captures the role-level authorization outcome for an action on a resource.
@@ -71,13 +73,42 @@ func CollectRolePolicies(role models.IAMRole, policyIndex map[string]models.IAMP
 	return resolved, missing
 }
 
-// EvaluateRoleAction evaluates whether role is allowed to perform action on resourceARN,
-// accounting for Explicit Deny across all role policies, PermissionsBoundary intersection, and Conditions.
+// EvaluateRoleAction evaluates whether role is allowed to perform action on resource, following AWS
+// policy evaluation logic: explicit Deny in identity, boundary, or resource policies always wins; within
+// the account, either an identity-policy Allow or a resource-policy Allow naming the role grants access,
+// both capped by a permissions boundary; across accounts both are required. KMS key policies must also
+// delegate to the account before identity policies take effect.
 func EvaluateRoleAction(
 	role models.IAMRole,
 	policyIndex map[string]models.IAMPolicy,
 	action string,
 	resource *models.AWSResource,
+) RoleAccessResult {
+	return evaluateRole(role, policyIndex, action, resource, false)
+}
+
+// EvaluateIdentityAction evaluates only the role's identity policies and permissions boundary for
+// action on resourceARN ("" means "*"). Use it when the target's own policy is evaluated separately,
+// such as a role trust policy, or for services like IAM that have no resource policies.
+func EvaluateIdentityAction(
+	role models.IAMRole,
+	policyIndex map[string]models.IAMPolicy,
+	action string,
+	resourceARN string,
+) RoleAccessResult {
+	var res *models.AWSResource
+	if resourceARN != "" {
+		res = &models.AWSResource{ARN: resourceARN}
+	}
+	return evaluateRole(role, policyIndex, action, res, true)
+}
+
+func evaluateRole(
+	role models.IAMRole,
+	policyIndex map[string]models.IAMPolicy,
+	action string,
+	resource *models.AWSResource,
+	identityOnly bool,
 ) RoleAccessResult {
 	resourceARN := "*"
 	if resource != nil && resource.ARN != "" {
@@ -94,20 +125,16 @@ func EvaluateRoleAction(
 
 	// Unconditional Explicit Deny in identity policies always blocks.
 	if identityEval.hasUnconditionalDeny {
-		res.Allowed = false
 		res.Status = models.AccessBlockedByDeny
 		res.DenyingMatches = identityEval.denies
 		return res
 	}
 
-	// Check optional resource-based policy explicit deny.
-	if resource != nil && resource.ResourcePolicy != nil {
-		rpEval := evalPolicySet([]models.IAMPolicy{{
-			Name:     resource.Name + "-resource-policy",
-			Document: *resource.ResourcePolicy,
-		}}, action, resourceARN)
-		if rpEval.hasUnconditionalDeny && resourcePolicyAppliesToRole(rpEval.denies, *resource.ResourcePolicy, role.ARN) {
-			res.Allowed = false
+	var rpEval resourcePolicyEval
+	hasResourcePolicy := resource != nil && resource.ResourcePolicy != nil
+	if hasResourcePolicy {
+		rpEval = evalResourcePolicy(*resource.ResourcePolicy, resource.Name+" resource policy", action, resourceARN, role.ARN)
+		if rpEval.hasUnconditionalDeny {
 			res.Status = models.AccessBlockedByDeny
 			res.DenyingMatches = rpEval.denies
 			return res
@@ -117,14 +144,15 @@ func EvaluateRoleAction(
 		}
 	}
 
-	// Check PermissionsBoundary intersection if present on the role.
+	// A permissions boundary caps both identity-policy and role-ARN resource-policy grants.
 	var boundaryEval setEvalResult
 	hasBoundary := role.PermissionsBoundaryARN != ""
+	boundaryKnown := false
 	if hasBoundary {
 		if bp, ok := policyIndex[role.PermissionsBoundaryARN]; ok {
+			boundaryKnown = true
 			boundaryEval = evalPolicySet([]models.IAMPolicy{bp}, action, resourceARN)
 			if boundaryEval.hasUnconditionalDeny {
-				res.Allowed = false
 				res.Status = models.AccessBlockedByDeny
 				res.DenyingMatches = boundaryEval.denies
 				return res
@@ -133,54 +161,188 @@ func EvaluateRoleAction(
 			res.Limitations = append(res.Limitations, fmt.Sprintf("permissions boundary %s was not present in snapshot", role.PermissionsBoundaryARN))
 		}
 	}
+	boundaryAllows := !boundaryKnown || len(boundaryEval.allows) > 0
+	boundaryUnconditional := !boundaryKnown || hasUnconditional(boundaryEval.allows)
 
-	if len(identityEval.allows) == 0 {
+	identityOK := len(identityEval.allows) > 0 && boundaryAllows
+	isKMSKey := !identityOnly && resource != nil && resource.Type == models.ResourceKMSKey
+	if isKMSKey && identityOK {
+		if !hasResourcePolicy {
+			res.Limitations = append(res.Limitations, fmt.Sprintf("key policy for %s was not collected; assuming it delegates access to IAM policies", resourceARN))
+		} else if len(rpEval.accountAllows) == 0 {
+			// The key policy never delegates to the account, so IAM policies grant nothing on this key.
+			identityOK = false
+		}
+	}
+	resourceOK := len(rpEval.directAllows) > 0 && boundaryAllows
+
+	roleAcct := ARNAccount(role.ARN)
+	resourceAcct := ARNAccount(resourceARN)
+	sameAccount := identityOnly || resourceAcct == "" || roleAcct == "" || resourceAcct == roleAcct
+
+	var allowing []StatementMatch
+	var unconditional bool
+	switch {
+	case sameAccount:
+		if identityOK {
+			allowing = append(allowing, identityEval.allows...)
+			unconditional = unconditional || hasUnconditional(identityEval.allows)
+		}
+		if resourceOK {
+			allowing = append(allowing, rpEval.directAllows...)
+			unconditional = unconditional || hasUnconditional(rpEval.directAllows)
+		}
+	default:
+		// Cross-account access needs the identity policy and the resource policy to both allow it.
+		rpAllows := append(append([]StatementMatch(nil), rpEval.directAllows...), rpEval.accountAllows...)
+		if identityOK && len(rpAllows) > 0 {
+			allowing = append(append(allowing, identityEval.allows...), rpAllows...)
+			unconditional = hasUnconditional(identityEval.allows) && hasUnconditional(rpAllows)
+		}
+	}
+	if len(allowing) == 0 {
 		return res
 	}
-	if hasBoundary {
-		if _, ok := policyIndex[role.PermissionsBoundaryARN]; ok && len(boundaryEval.allows) == 0 {
-			// Boundary did not allow the action; effective permission is denied implicitly.
-			return res
-		}
-	}
+	unconditional = unconditional && boundaryUnconditional
 
 	res.Allowed = true
-	res.AllowingMatches = identityEval.allows
+	res.AllowingMatches = allowing
 
 	var conds []string
-	allAllowsConditional := true
-	for _, m := range identityEval.allows {
-		if len(m.Conditions) == 0 {
-			allAllowsConditional = false
-		} else {
-			conds = append(conds, m.Conditions...)
-		}
+	for _, m := range allowing {
+		conds = append(conds, m.Conditions...)
 	}
-	if hasBoundary {
-		for _, m := range boundaryEval.allows {
-			if len(m.Conditions) > 0 {
-				conds = append(conds, m.Conditions...)
-			}
-		}
+	for _, m := range boundaryEval.allows {
+		conds = append(conds, m.Conditions...)
 	}
-
 	res.Conditions = uniqueSorted(conds)
 
+	conditionalDenies := len(identityEval.conditionalDenies) > 0 || len(boundaryEval.conditionalDenies) > 0
 	switch {
-	case len(identityEval.conditionalDenies) > 0 || len(boundaryEval.conditionalDenies) > 0 || len(res.Limitations) > 0:
+	case conditionalDenies || len(res.Limitations) > 0:
 		res.Status = models.AccessUncertain
 		res.DenyingMatches = append(res.DenyingMatches, identityEval.conditionalDenies...)
 		res.DenyingMatches = append(res.DenyingMatches, boundaryEval.conditionalDenies...)
-		if len(identityEval.conditionalDenies) > 0 || len(boundaryEval.conditionalDenies) > 0 {
+		if conditionalDenies {
 			res.Limitations = append(res.Limitations, "matching Deny statement has Condition keys that require runtime context")
 		}
-	case allAllowsConditional || (hasBoundary && len(boundaryEval.allows) > 0 && allMatchesConditional(boundaryEval.allows)):
+	case !unconditional:
 		res.Status = models.AccessConditionConstrained
 	default:
 		res.Status = models.AccessEffectivePotential
 	}
 
 	return res
+}
+
+// resourcePolicyEval summarizes resource-policy statements that apply to one role principal.
+type resourcePolicyEval struct {
+	directAllows         []StatementMatch // Allow naming the role ARN or "*"
+	accountAllows        []StatementMatch // Allow naming the role's account, which delegates to IAM policies
+	denies               []StatementMatch
+	hasUnconditionalDeny bool
+}
+
+func evalResourcePolicy(doc models.PolicyDocument, name, action, resourceARN, roleARN string) resourcePolicyEval {
+	var out resourcePolicyEval
+	for _, stmt := range doc.Statements {
+		if !MatchesStatementAction(stmt.Actions, stmt.NotActions, action) ||
+			!MatchesStatementResource(stmt.Resources, stmt.NotResources, resourceARN) {
+			continue
+		}
+		if strings.EqualFold(stmt.Effect, "Deny") && onlyDeniesInsecureTransport(stmt.Conditions) {
+			continue
+		}
+		scope := principalScope(stmt.Principals, roleARN)
+		conds := FormatConditions(stmt.Conditions)
+		match := StatementMatch{
+			PolicyName:         name,
+			Sid:                stmt.Sid,
+			Effect:             stmt.Effect,
+			Actions:            stmt.Actions,
+			Resources:          stmt.Resources,
+			Conditions:         conds,
+			FromResourcePolicy: true,
+		}
+		switch {
+		case strings.EqualFold(stmt.Effect, "Deny"):
+			// A Deny without a Principal, or naming the role or its account, applies to the role.
+			if scope == scopeNone && len(stmt.Principals) > 0 {
+				continue
+			}
+			out.denies = append(out.denies, match)
+			if len(conds) == 0 {
+				out.hasUnconditionalDeny = true
+			}
+		case strings.EqualFold(stmt.Effect, "Allow") && scope == scopeDirect:
+			out.directAllows = append(out.directAllows, match)
+		case strings.EqualFold(stmt.Effect, "Allow") && scope == scopeAccount:
+			out.accountAllows = append(out.accountAllows, match)
+		}
+	}
+	return out
+}
+
+type principalMatch int
+
+const (
+	scopeNone principalMatch = iota
+	scopeDirect
+	scopeAccount
+)
+
+// principalScope reports whether a Principal element names roleARN directly (or "*"), names the
+// role's account (root ARN or bare account ID), or does not apply to the role at all.
+func principalScope(p models.PrincipalMap, roleARN string) principalMatch {
+	if vals, ok := p["*"]; ok && MatchAny(vals, "*", true) {
+		return scopeDirect
+	}
+	acct := ARNAccount(roleARN)
+	scope := scopeNone
+	for _, v := range p["AWS"] {
+		v = strings.TrimSpace(v)
+		switch {
+		case v == "*" || v == roleARN:
+			return scopeDirect
+		case acct != "" && (v == acct || strings.HasSuffix(v, ":iam::"+acct+":root")):
+			scope = scopeAccount
+		}
+	}
+	return scope
+}
+
+// ARNAccount returns the account ID field of an ARN, or "" when the ARN has none (such as S3 buckets).
+func ARNAccount(arn string) string {
+	parts := strings.SplitN(arn, ":", 6)
+	if len(parts) < 6 {
+		return ""
+	}
+	return parts[4]
+}
+
+// onlyDeniesInsecureTransport reports whether a Deny's only condition is aws:SecureTransport = false.
+// Attackers using any AWS SDK send TLS requests, so such a Deny never blocks them.
+func onlyDeniesInsecureTransport(conds models.ConditionMap) bool {
+	if len(conds) != 1 {
+		return false
+	}
+	keys, ok := conds["Bool"]
+	if !ok || len(keys) != 1 {
+		return false
+	}
+	for k, vals := range keys {
+		return strings.EqualFold(k, "aws:SecureTransport") && len(vals) == 1 && strings.EqualFold(vals[0], "false")
+	}
+	return false
+}
+
+func hasUnconditional(matches []StatementMatch) bool {
+	for _, m := range matches {
+		if len(m.Conditions) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // DiscoverRoleResourceGrants finds effective grants from an IAMRole to known AWS resources
@@ -191,24 +353,30 @@ func DiscoverRoleResourceGrants(
 	resources []models.AWSResource,
 ) []RoleResourceGrant {
 	policies, _ := CollectRolePolicies(role, policyIndex)
-	candidateActions := extractCandidateActions(policies)
-	if len(candidateActions) == 0 {
-		return nil
-	}
+	identityActions := extractCandidateActions(policies)
 
 	var grants []RoleResourceGrant
 
-	// Evaluate against each concrete discovered AWS resource.
+	// Evaluate against each concrete discovered AWS resource, including actions its own policy grants.
 	for i := range resources {
 		res := resources[i]
-		if grant, ok := evaluateRoleAgainstResource(role, policyIndex, candidateActions, &res); ok {
+		candidates := identityActions
+		if res.ResourcePolicy != nil {
+			candidates = uniqueSorted(append(append([]string(nil), identityActions...), resourcePolicyActions(*res.ResourcePolicy, role.ARN)...))
+		}
+		if len(candidates) == 0 {
+			continue
+		}
+		if grant, ok := evaluateRoleAgainstResource(role, policyIndex, candidates, policies, &res); ok {
 			grants = append(grants, grant)
 		}
 	}
 
 	// Also detect statements granting wildcard Resource: "*" (or NotResource) regardless of concrete inventory.
-	if wildcardGrant, ok := evaluateRoleWildcardGrant(role, policyIndex, policies); ok {
-		grants = append(grants, wildcardGrant)
+	if len(identityActions) > 0 {
+		if wildcardGrant, ok := evaluateRoleWildcardGrant(role, policyIndex, policies); ok {
+			grants = append(grants, wildcardGrant)
+		}
 	}
 
 	sort.Slice(grants, func(i, j int) bool {
@@ -221,9 +389,11 @@ func evaluateRoleAgainstResource(
 	role models.IAMRole,
 	policyIndex map[string]models.IAMPolicy,
 	candidateActions []string,
+	identityPolicies []models.IAMPolicy,
 	res *models.AWSResource,
 ) (RoleResourceGrant, bool) {
 	servicePrefix := resourceServicePrefix(res.Type)
+	objectProbes := s3ObjectProbes(res, identityPolicies)
 	var matchedActions []string
 	var conditions []string
 	var limitations []string
@@ -236,6 +406,17 @@ func evaluateRoleAgainstResource(
 			continue
 		}
 		eval := EvaluateRoleAction(role, policyIndex, act, res)
+		if !eval.Allowed && eval.Status != models.AccessBlockedByDeny && isS3ObjectAction(act) {
+			// Object actions are granted on bucket/key ARNs, not on the bucket ARN itself.
+			for _, probe := range objectProbes {
+				objectRes := *res
+				objectRes.ARN = probe
+				if e := EvaluateRoleAction(role, policyIndex, act, &objectRes); e.Allowed || e.Status == models.AccessBlockedByDeny {
+					eval = e
+					break
+				}
+			}
+		}
 		if !eval.Allowed {
 			continue
 		}
@@ -249,8 +430,12 @@ func evaluateRoleAgainstResource(
 				pLabel = m.PolicyARN
 			}
 			policyNames[pLabel] = struct{}{}
+			source := "IAMPolicy Statement"
+			if m.FromResourcePolicy {
+				source = "Resource Policy Statement"
+			}
 			evidence = append(evidence, models.Evidence{
-				Source:  "IAMPolicy Statement",
+				Source:  source,
 				Subject: pLabel,
 				Detail:  fmt.Sprintf("Allow %s on %s", strings.Join(m.Actions, ","), strings.Join(m.Resources, ",")),
 			})
@@ -359,6 +544,9 @@ func evalPolicySet(policies []models.IAMPolicy, action, resourceARN string) setE
 			if !MatchesStatementResource(stmt.Resources, stmt.NotResources, resourceARN) {
 				continue
 			}
+			if strings.EqualFold(stmt.Effect, "Deny") && onlyDeniesInsecureTransport(stmt.Conditions) {
+				continue
+			}
 			conds := FormatConditions(stmt.Conditions)
 			match := StatementMatch{
 				PolicyName: p.Name,
@@ -384,24 +572,51 @@ func evalPolicySet(policies []models.IAMPolicy, action, resourceARN string) setE
 	return out
 }
 
-func resourcePolicyAppliesToRole(_ []StatementMatch, doc models.PolicyDocument, roleARN string) bool {
+// resourcePolicyActions returns actions in Allow statements of a resource policy that name roleARN or its account.
+func resourcePolicyActions(doc models.PolicyDocument, roleARN string) []string {
+	var out []string
 	for _, stmt := range doc.Statements {
-		if !strings.EqualFold(stmt.Effect, "Deny") {
-			continue
+		if strings.EqualFold(stmt.Effect, "Allow") && principalScope(stmt.Principals, roleARN) != scopeNone {
+			out = append(out, stmt.Actions...)
 		}
-		if len(stmt.Principals) == 0 {
-			return true
-		}
-		if vals, ok := stmt.Principals["*"]; ok && MatchAny(vals, "*", true) {
-			return true
-		}
-		if vals, ok := stmt.Principals["AWS"]; ok {
-			if MatchAny(vals, "*", true) || MatchAny(vals, roleARN, true) {
-				return true
+	}
+	return out
+}
+
+// s3ObjectProbes returns object ARNs to evaluate object-level S3 actions against: every key pattern
+// that a policy grants inside the bucket, plus bucket/*.
+func s3ObjectProbes(res *models.AWSResource, identityPolicies []models.IAMPolicy) []string {
+	if res.Type != models.ResourceS3Bucket || res.ARN == "" {
+		return nil
+	}
+	prefix := res.ARN + "/"
+	seen := map[string]struct{}{prefix + "*": {}}
+	collect := func(doc models.PolicyDocument) {
+		for _, stmt := range doc.Statements {
+			for _, r := range stmt.Resources {
+				if strings.HasPrefix(r, prefix) {
+					seen[r] = struct{}{}
+				}
 			}
 		}
 	}
-	return false
+	for _, p := range identityPolicies {
+		collect(p.Document)
+	}
+	if res.ResourcePolicy != nil {
+		collect(*res.ResourcePolicy)
+	}
+	return mapKeysSorted(seen)
+}
+
+// isS3ObjectAction reports whether an S3 action (or action pattern) can apply to objects rather than the bucket.
+func isS3ObjectAction(action string) bool {
+	a := strings.ToLower(strings.TrimSpace(action))
+	if !strings.HasPrefix(a, "s3:") && a != "*" {
+		return false
+	}
+	return strings.ContainsAny(a, "*?") || strings.Contains(a, "object") ||
+		a == "s3:abortmultipartupload" || a == "s3:listmultipartuploadparts"
 }
 
 func extractCandidateActions(policies []models.IAMPolicy) []string {
@@ -452,15 +667,6 @@ func actionRelevantToService(action, svc string) bool {
 		return false
 	}
 	return MatchWildcard(parts[0], svc, false)
-}
-
-func allMatchesConditional(matches []StatementMatch) bool {
-	for _, m := range matches {
-		if len(m.Conditions) == 0 {
-			return false
-		}
-	}
-	return len(matches) > 0
 }
 
 func combineStatuses(statuses []models.AccessStatus) models.AccessStatus {

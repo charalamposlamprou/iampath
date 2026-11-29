@@ -66,7 +66,7 @@ func evaluateRoleChain(src, dst models.IAMRole, policyIndex map[string]models.IA
 		return RoleChainLink{}, false
 	}
 
-	identity := policy.EvaluateRoleAction(src, policyIndex, assumeRoleAction, &models.AWSResource{ARN: dst.ARN, Name: dst.Name})
+	identity := policy.EvaluateIdentityAction(src, policyIndex, assumeRoleAction, dst.ARN)
 	if identity.Status == models.AccessBlockedByDeny {
 		return RoleChainLink{}, false
 	}
@@ -97,7 +97,7 @@ func evaluateRoleChain(src, dst models.IAMRole, policyIndex map[string]models.IA
 		if src.PermissionsBoundaryARN != "" {
 			if bp, ok := policyIndex[src.PermissionsBoundaryARN]; ok {
 				boundaryOnly := models.IAMRole{ARN: src.ARN, Name: src.Name, InlinePolicies: []models.IAMPolicy{bp}}
-				bEval := policy.EvaluateRoleAction(boundaryOnly, nil, assumeRoleAction, &models.AWSResource{ARN: dst.ARN, Name: dst.Name})
+				bEval := policy.EvaluateIdentityAction(boundaryOnly, nil, assumeRoleAction, dst.ARN)
 				if !bEval.Allowed {
 					return RoleChainLink{}, false
 				}
