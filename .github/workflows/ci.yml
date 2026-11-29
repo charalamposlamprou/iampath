@@ -1,8 +1,7 @@
 name: CI
 
+# Pull requests only: merges to main were already tested in their PR.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
 
