@@ -19,6 +19,7 @@ const EDGE_VERBS = {
   BINDS_TO: 'is bound to',
   CAN_PIVOT_TO: 'can pivot to',
   ASSUMES_ROLE: 'can assume',
+  CAN_ESCALATE_TO: 'can escalate to',
   HAS_POLICY: 'has policy',
   CAN_ACCESS: 'can access',
   ENCRYPTED_BY: 'is encrypted by',
@@ -387,6 +388,7 @@ function drawGraph() {
   const focusActive = route && (route.nodes.size || route.edges.size);
   const inspected = state.inspected;
   const parts = [];
+  const labels = []; // drawn last so nodes never cover them
 
   for (const e of edges) {
     const g = edgeGeometry(e);
@@ -401,8 +403,8 @@ function drawGraph() {
     parts.push(`<g class="edge-group" data-edge="${esc(e.id)}">
       <path class="${cls}" d="${g.d}" marker-end="url(#${onRoute ? 'arrow-route' : 'arrow'})"/>
       <path class="edge-hit" d="${g.d}"><title>${esc(from.label)} ${esc(verb)} ${esc(to.label)}</title></path>
-      ${onRoute || isSelected ? `<text class="edge-label" x="${g.mid[0]}" y="${g.mid[1]}" text-anchor="middle">${esc(verb)}</text>` : ''}
     </g>`);
+    if (onRoute || isSelected) labels.push(`<text class="edge-label" x="${g.mid[0]}" y="${g.mid[1]}" text-anchor="middle">${esc(verb)}</text>`);
   }
 
   for (const [id, p] of pos) {
@@ -423,7 +425,7 @@ function drawGraph() {
     </g>`);
   }
 
-  viewport.innerHTML = parts.join('');
+  viewport.innerHTML = parts.join('') + labels.join('');
   updateCaption();
 }
 

@@ -81,7 +81,7 @@ func dfsAttackPaths(
 
 func isAttackTraversalEdge(t models.EdgeType) bool {
 	switch t {
-	case models.EdgeRunsAs, models.EdgeCanPivotTo, models.EdgeAssumesRole, models.EdgeCanAccess:
+	case models.EdgeRunsAs, models.EdgeCanPivotTo, models.EdgeAssumesRole, models.EdgeCanEscalateTo, models.EdgeCanAccess:
 		return true
 	default:
 		return false
