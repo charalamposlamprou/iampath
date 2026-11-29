@@ -4,13 +4,16 @@ VERSION ?= dev
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 LDFLAGS := -s -w -X github.com/iampath/iampath/cmd/iampath/cli.Version=$(VERSION) -X github.com/iampath/iampath/cmd/iampath/cli.Commit=$(COMMIT)
 
-.PHONY: all build test test-race test-integration emulator-up emulator-down lab-up lab-verify lab-down vet fmt lint clean
+.PHONY: all build docker-build test test-race test-integration emulator-up emulator-down lab-up lab-verify lab-down vet fmt lint clean
 
 all: fmt vet test-race build
 
 build:
 	@mkdir -p $(BUILD_DIR)
 	go build -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) ./cmd/iampath
+
+docker-build:
+	docker build -t iampath:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 
 test:
 	go test ./...

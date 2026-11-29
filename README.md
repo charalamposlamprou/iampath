@@ -86,6 +86,28 @@ go run ./cmd/iampath dashboard --fixture test/fixtures/eks-irsa-and-pod-identity
 
 The dashboard (http://127.0.0.1:8080) lays the graph out left to right from workloads to AWS resources. Selecting a finding highlights its attack path and lists every hop with the evidence that allows it, followed by remediation steps. Click any node or connection to inspect it. Keyboard: `/` filters findings, `j`/`k` move between them, `Esc` steps back, and `+`/`-`/`0` zoom the graph. It makes no external network requests and follows your system light/dark setting.
 
+### Docker
+
+```bash
+make docker-build   # builds iampath:dev (runs as a non-root user; includes the AWS CLI for EKS auth)
+
+# Analyze a saved snapshot or fixture
+docker run --rm -v "$PWD/test/fixtures:/work:ro" iampath:dev scan all --fixture /work/iam-role-chain.json
+
+# Live scan: pass short-lived credentials as environment variables and mount a kubeconfig
+eval "$(aws configure export-credentials --profile prod-audit --format env)"
+aws eks update-kubeconfig --name prod --region eu-west-1 --kubeconfig ./prod.kubeconfig  # no --profile: the token uses the exported credentials
+docker run --rm -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
+  -v "$PWD:/work" iampath:dev scan all --kubeconfig /work/prod.kubeconfig \
+  --aws-region eu-west-1 --save-snapshot /work/prod.json
+
+# Dashboard: listen on all interfaces inside the container, publish only on the host's loopback
+docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD:/work:ro" iampath:dev \
+  dashboard --fixture /work/prod.json --listen 0.0.0.0:8080
+```
+
+Exported credentials work for any login method, including SSO, whose token caches need to be writable. That avoids mounting `~/.aws`. On Linux, add `--user "$(id -u):$(id -g)"` so the container can write snapshots into the mounted directory.
+
 ### AWS Emulator Integration Test
 
 Run the live discovery integration test against [AWS Emulator](https://github.com/aws/aws-emulator), AWS's local emulator of the AWS APIs. Upstream publishes no prebuilt image, so `make emulator-up` builds one from `test/emulator/Dockerfile` (x86_64 or arm64) and starts it on `https://127.0.0.1:9297`:
@@ -114,4 +136,4 @@ The emulator enforces SigV4 with per-run credentials and serves HTTPS with its o
 - **Milestone 2 (Done)**: Live Kubernetes discovery (`client-go`) & RBAC lateral escalation paths.
 - **Milestone 3 (Done)**: Live AWS IAM/EKS/resource metadata discovery via the standard credential chain, with graceful warnings for secondary API permissions.
 - **Milestone 4 (Done)**: Multi-hop `sts:AssumeRole` role chaining, IAM privilege escalation rules, resource-policy evaluation.
-- **Milestone 5 (In progress)**: Interactive dashboard (done), Terraform test lab in a real AWS account (done, see [test/lab](test/lab/README.md)), Docker image.
+- **Milestone 5 (Done)**: Interactive dashboard, Terraform test lab in a real AWS account (see [test/lab](test/lab/README.md)), Docker image.
