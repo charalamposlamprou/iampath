@@ -21,3 +21,15 @@ func TestPartitionFromARN(t *testing.T) {
 		t.Errorf("partitionFromARN() = %q, want aws-us-gov", got)
 	}
 }
+
+func TestResourcePolicyDocumentKeepsRawJSON(t *testing.T) {
+	t.Parallel()
+	raw := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:role/app"},"Action":"s3:GetObject","Resource":"arn:aws:s3:::b/*","Condition":{"StringEquals":{"aws:PrincipalTag/team":"a+b"}}}]}`
+	doc, err := resourcePolicyDocument(raw)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := doc.Statements[0].Conditions["StringEquals"]["aws:PrincipalTag/team"]; len(got) != 1 || got[0] != "a+b" {
+		t.Errorf("expected condition value a+b to survive decoding, got %v", got)
+	}
+}

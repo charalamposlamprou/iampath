@@ -500,3 +500,66 @@ func TestAnalyzePrivilegeEscalation(t *testing.T) {
 		t.Error("expected remediation steps for privilege escalation")
 	}
 }
+
+func TestAnalyzeResourcePolicies(t *testing.T) {
+	t.Parallel()
+
+	env, err := snapshot.NewFileStore().Load(context.Background(), "../../test/fixtures/iam-resource-policies.json")
+	if err != nil {
+		t.Fatalf("load fixture: %v", err)
+	}
+	corr, err := correlate.NewCorrelator().Correlate(context.Background(), env)
+	if err != nil {
+		t.Fatalf("Correlate failed: %v", err)
+	}
+	g, err := graph.NewBuilder().Build(context.Background(), env, corr)
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	report, err := NewAnalyzer().Analyze(context.Background(), g, env, corr)
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+
+	const (
+		bucketARN = "arn:aws:s3:::prod-exports"
+		keyARN    = "arn:aws:kms:us-east-1:123456789012:key/aaaa-bbbb-cccc"
+		secretARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/payments/db-AbCdEf"
+	)
+	var bucket, secret *models.Finding
+	for i := range report.Findings {
+		f := &report.Findings[i]
+		switch f.AffectedResource.ID {
+		case bucketARN:
+			if f.RuleID == "IAMPATH-001" {
+				bucket = f
+			}
+		case secretARN:
+			secret = f
+		case keyARN:
+			t.Errorf("payments-role has kms:Decrypt in its identity policy, but the key policy never delegates to IAM; got finding %q", f.Title)
+		}
+	}
+
+	if bucket == nil {
+		t.Fatal("expected IAMPATH-001 for batch-export reaching prod-exports through the bucket policy alone")
+	}
+	if bucket.Severity != models.SeverityHigh {
+		t.Errorf("expected HIGH for s3:GetObject, got %s", bucket.Severity)
+	}
+	if !strings.Contains(bucket.Description, "s3:GetObject") {
+		t.Errorf("expected s3:GetObject in description, got %q", bucket.Description)
+	}
+	var fromBucketPolicy bool
+	for _, ev := range bucket.Evidence {
+		if ev.Source == "Resource Policy Statement" {
+			fromBucketPolicy = true
+		}
+	}
+	if !fromBucketPolicy {
+		t.Errorf("expected evidence from the bucket policy, got %+v", bucket.Evidence)
+	}
+	if secret == nil {
+		t.Error("expected the identity-policy grant on prod/payments/db to still be reported")
+	}
+}

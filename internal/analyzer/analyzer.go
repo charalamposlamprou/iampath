@@ -31,7 +31,7 @@ func NewAnalyzer() *DefaultAnalyzer {
 var defaultLimitations = []string{
 	"AWS Organizations Service Control Policies (SCPs) and IAM session policies are not evaluated.",
 	"Runtime AWS condition context (source IP, tags, MFA, VPC endpoint) is not simulated; conditional policies are reported as CONDITION_CONSTRAINED or UNCERTAIN.",
-	"Resource-based policies are evaluated only for explicit Deny when present in the snapshot; KMS grants and complex cross-account delegation are not fully simulated.",
+	"S3 bucket, KMS key, and Secrets Manager resource policies are evaluated for Allow and Deny; S3 ACLs, access points, KMS grants, and VPC endpoint policies are not evaluated.",
 }
 
 // Analyze traverses attack paths and identity correlation data to produce a deterministic AnalysisReport.

@@ -4,6 +4,7 @@ package aws
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/aws/smithy-go"
 
 	"github.com/iampath/iampath/pkg/models"
 )
@@ -103,9 +105,11 @@ func (d *Discoverer) discoverResources(ctx context.Context, snap *models.AWSSnap
 				resource := models.AWSResource{ARN: fmt.Sprintf("arn:%s:s3:::%s", snap.Partition, name), Type: models.ResourceS3Bucket, Name: name, Region: d.region}
 				policy, err := d.s3.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{Bucket: &name})
 				if err != nil {
-					warnings = append(warnings, warning("s3.GetBucketPolicy", name, err))
+					if !isAPIError(err, "NoSuchBucketPolicy") {
+						warnings = append(warnings, warning("s3.GetBucketPolicy", name, err))
+					}
 				} else if awsutil.ToString(policy.Policy) != "" {
-					doc, err := policyDocument(awsutil.ToString(policy.Policy))
+					doc, err := resourcePolicyDocument(awsutil.ToString(policy.Policy))
 					if err != nil {
 						warnings = append(warnings, warning("s3.GetBucketPolicy", name, err))
 					} else {
@@ -125,9 +129,22 @@ func (d *Discoverer) discoverResources(ctx context.Context, snap *models.AWSSnap
 				break
 			}
 			for _, secret := range page.SecretList {
-				if arn := awsutil.ToString(secret.ARN); arn != "" {
-					snap.Resources = append(snap.Resources, models.AWSResource{ARN: arn, Type: models.ResourceSecretsManagerSecret, Name: awsutil.ToString(secret.Name), Region: d.region, Attributes: nonEmptyAttributes(map[string]string{"kmsKeyId": awsutil.ToString(secret.KmsKeyId)})})
+				arn := awsutil.ToString(secret.ARN)
+				if arn == "" {
+					continue
 				}
+				resource := models.AWSResource{ARN: arn, Type: models.ResourceSecretsManagerSecret, Name: awsutil.ToString(secret.Name), Region: d.region, Attributes: nonEmptyAttributes(map[string]string{"kmsKeyId": awsutil.ToString(secret.KmsKeyId)})}
+				policy, err := d.secrets.GetResourcePolicy(ctx, &secretsmanager.GetResourcePolicyInput{SecretId: secret.ARN})
+				if err != nil {
+					warnings = append(warnings, warning("secretsmanager.GetResourcePolicy", arn, err))
+				} else if raw := awsutil.ToString(policy.ResourcePolicy); raw != "" {
+					if doc, err := resourcePolicyDocument(raw); err != nil {
+						warnings = append(warnings, warning("secretsmanager.GetResourcePolicy", arn, err))
+					} else {
+						resource.ResourcePolicy = &doc
+					}
+				}
+				snap.Resources = append(snap.Resources, resource)
 			}
 		}
 	}
@@ -145,9 +162,21 @@ func (d *Discoverer) discoverResources(ctx context.Context, snap *models.AWSSnap
 					warnings = append(warnings, warning("kms.DescribeKey", awsutil.ToString(key.KeyId), err))
 					continue
 				}
-				if metadata.KeyMetadata != nil {
-					snap.Resources = append(snap.Resources, models.AWSResource{ARN: awsutil.ToString(metadata.KeyMetadata.Arn), Type: models.ResourceKMSKey, Name: awsutil.ToString(metadata.KeyMetadata.KeyId), Region: d.region, Attributes: nonEmptyAttributes(map[string]string{"description": awsutil.ToString(metadata.KeyMetadata.Description)})})
+				if metadata.KeyMetadata == nil {
+					continue
 				}
+				resource := models.AWSResource{ARN: awsutil.ToString(metadata.KeyMetadata.Arn), Type: models.ResourceKMSKey, Name: awsutil.ToString(metadata.KeyMetadata.KeyId), Region: d.region, Attributes: nonEmptyAttributes(map[string]string{"description": awsutil.ToString(metadata.KeyMetadata.Description)})}
+				policy, err := d.kms.GetKeyPolicy(ctx, &kms.GetKeyPolicyInput{KeyId: key.KeyId, PolicyName: awsutil.String("default")})
+				if err != nil {
+					warnings = append(warnings, warning("kms.GetKeyPolicy", resource.ARN, err))
+				} else if raw := awsutil.ToString(policy.Policy); raw != "" {
+					if doc, err := resourcePolicyDocument(raw); err != nil {
+						warnings = append(warnings, warning("kms.GetKeyPolicy", resource.ARN, err))
+					} else {
+						resource.ResourcePolicy = &doc
+					}
+				}
+				snap.Resources = append(snap.Resources, resource)
 			}
 		}
 	}
@@ -332,6 +361,20 @@ func policyDocument(encoded string) (models.PolicyDocument, error) {
 	err = json.Unmarshal([]byte(decoded), &doc)
 	return doc, err
 }
+
+// resourcePolicyDocument decodes a resource policy (S3, KMS, Secrets Manager), which, unlike IAM
+// policy documents, is returned as plain JSON rather than URL-encoded.
+func resourcePolicyDocument(raw string) (models.PolicyDocument, error) {
+	var doc models.PolicyDocument
+	err := json.Unmarshal([]byte(raw), &doc)
+	return doc, err
+}
+
+func isAPIError(err error, code string) bool {
+	var apiErr smithy.APIError
+	return errors.As(err, &apiErr) && apiErr.ErrorCode() == code
+}
+
 func partitionFromARN(arn string) string {
 	parts := strings.SplitN(arn, ":", 3)
 	if len(parts) == 3 && parts[0] == "arn" {
