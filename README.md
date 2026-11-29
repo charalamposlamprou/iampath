@@ -13,6 +13,7 @@ IAMPath supports both offline snapshot analysis and live read-only Kubernetes di
 - **Live Kubernetes discovery** (`internal/kubernetes`) via kubeconfig or in-cluster configuration (Namespaces, Workloads, ServiceAccounts, Roles, ClusterRoles, RoleBindings, ClusterRoleBindings)
 - **Pure-Go IAM policy evaluator** (`internal/policy`) supporting `Allow`/`Explicit Deny` precedence, `PermissionsBoundary` intersection, wildcards, and condition/limitation reporting
 - **Verified identity & RBAC correlation** (`internal/correlate`) for IRSA, EKS Pod Identity, and Kubernetes RBAC lateral pivots (`serviceaccounts/token` create, `secrets` read, `pods/exec`, workload creation)
+- **Multi-hop IAM role chaining** (`internal/correlate`): role-to-role `sts:AssumeRole` hops require the target trust policy to admit the source role, plus an identity-policy Allow unless a same-account trust names the role ARN directly; explicit Deny and permissions boundaries are honored
 - **Attack-graph builder & Cytoscape exporter** (`internal/graph`)
 - **Findings engine & CLI** (`internal/analyzer`, `cmd/iampath`)
 - **Live AWS discovery** (`internal/aws`) via the AWS SDK Go v2 standard credential chain, including IAM role policies, permissions boundaries, OIDC providers, EKS clusters, Pod Identity associations, and S3/Secrets Manager/KMS/RDS metadata
@@ -34,6 +35,9 @@ go run ./cmd/iampath findings list \
   --namespace prod \
   --severity critical \
   --output json
+
+# Multi-hop IAM role chaining (orders-api -> orders-role -> deploy-role -> data-admin-role -> secret)
+go run ./cmd/iampath scan all --fixture test/fixtures/iam-role-chain.json
 
 # Export the attack graph for Cytoscape.js
 go run ./cmd/iampath graph export \
@@ -90,5 +94,5 @@ go test -tags=integration ./internal/aws
 - **Milestone 0 & 1 (Done)**: Project foundation, schemas, offline MVP, policy evaluator, IRSA/Pod Identity correlation, graph builder, CLI.
 - **Milestone 2 (Done)**: Live Kubernetes discovery (`client-go`) & RBAC lateral escalation paths.
 - **Milestone 3 (Done)**: Live AWS IAM/EKS/resource metadata discovery via the standard credential chain, with graceful warnings for secondary API permissions.
-- **Milestone 4**: Multi-hop `sts:AssumeRole` chaining, IAM privilege escalation rules, resource-policy evaluation.
+- **Milestone 4 (In progress)**: Multi-hop `sts:AssumeRole` role chaining (done), IAM privilege escalation rules, resource-policy evaluation.
 - **Milestone 5**: Interactive React + TypeScript + Cytoscape.js dashboard, Docker, and optional Terraform test lab.

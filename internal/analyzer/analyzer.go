@@ -49,6 +49,8 @@ func (a *DefaultAnalyzer) Analyze(
 	}
 
 	paths := graph.FindAttackPaths(g, 8)
+	// Findings are keyed by workload and target, so the shortest path to each target becomes the reported one.
+	sort.SliceStable(paths, func(i, j int) bool { return len(paths[i].Edges) < len(paths[j].Edges) })
 	findings := make([]models.Finding, 0)
 	seenFindingIDs := make(map[string]struct{})
 
@@ -153,10 +155,30 @@ func buildSensitiveResourceFinding(g *models.Graph, p graph.AttackPath) (models.
 	if pathHasEdgeType(p, models.EdgeCanPivotTo) {
 		lim = append(lim, "Path includes an inferred Kubernetes RBAC lateral pivot between ServiceAccounts; actual exploitability depends on cluster RBAC and Pod Security configuration.")
 	}
+	chainHops := roleChainHops(g, p)
+	if chainHops > 0 {
+		lim = append(lim, fmt.Sprintf("Path includes %d inferred IAM role-chaining hop(s) via sts:AssumeRole; SCPs, session policies, and role-chaining session limits are not evaluated.", chainHops))
+		for _, e := range p.Edges {
+			if isRoleChainEdge(g, e) && len(e.Conditions) > 0 {
+				lim = append(lim, fmt.Sprintf("Role chaining hop %s is constrained by trust or identity conditions: %s", e.Source+" -> "+e.Target, strings.Join(e.Conditions, "; ")))
+			}
+		}
+	}
 
 	explanation := fmt.Sprintf("Workload %s runs with a ServiceAccount whose AWS trust relationship was validated, granting effective role-level access (%s) to %s.", p.StartNode.Label, effectiveStatus, p.EndNode.Label)
 	if pathHasEdgeType(p, models.EdgeCanPivotTo) {
 		explanation = fmt.Sprintf("Workload %s can pivot laterally via Kubernetes RBAC to another ServiceAccount with validated AWS trust, granting effective role-level access (%s) to %s.", p.StartNode.Label, effectiveStatus, p.EndNode.Label)
+	}
+	if chainHops > 0 {
+		explanation += fmt.Sprintf(" Access is reached by chaining sts:AssumeRole through %d additional IAM role(s), so the workload's own role does not need any direct permission on the target.", chainHops)
+	}
+
+	rem := remediationForResource(p.StartNode.Label, p.EndNode, accessEdge.Actions)
+	if chainHops > 0 {
+		rem.Steps = append([]string{
+			"Break the sts:AssumeRole chain: remove sts:AssumeRole grants the workload role does not need, and scope any remaining grants to exact role ARNs.",
+			"In trust policies of chained roles, name the specific role ARNs allowed to assume them instead of the account root, and add sts:ExternalId or aws:PrincipalTag conditions where possible.",
+		}, rem.Steps...)
 	}
 
 	return models.Finding{
@@ -175,7 +197,7 @@ func buildSensitiveResourceFinding(g *models.Graph, p graph.AttackPath) (models.
 		Evidence:    evidence,
 		Explanation: explanation,
 		Limitations: lim,
-		Remediation: remediationForResource(p.StartNode.Label, p.EndNode, accessEdge.Actions),
+		Remediation: rem,
 	}, true
 }
 
@@ -553,6 +575,25 @@ func effectivePathStatus(p graph.AttackPath) models.AccessStatus {
 		}
 	}
 	return status
+}
+
+// roleChainHops counts ASSUMES_ROLE edges that start at an IAM role rather than a ServiceAccount.
+func roleChainHops(g *models.Graph, p graph.AttackPath) int {
+	n := 0
+	for _, e := range p.Edges {
+		if isRoleChainEdge(g, e) {
+			n++
+		}
+	}
+	return n
+}
+
+func isRoleChainEdge(g *models.Graph, e *models.Edge) bool {
+	if e.Type != models.EdgeAssumesRole {
+		return false
+	}
+	src, ok := g.Nodes[e.Source]
+	return ok && src.Type == models.NodeIAMRole
 }
 
 func pathHasEdgeType(p graph.AttackPath, t models.EdgeType) bool {
